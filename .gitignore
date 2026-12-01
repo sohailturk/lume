@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# E2E downloaded drivers (recreated by scripts/ensure-e2e-tools.mjs)
+.e2e-tools/
+
+# Markdown documentation and notes
+*.md
+
+# Agent instructions and local AI tooling
+AGENTS.md
+.agent/
+.agents/
+.claude/
+.codex/
+.cursor/
+.gemini/
+.kilo/
+.kilocode/
+.freebuff/
+.opencode/
+.windsurf/
+.aider*
+
+# Logs and local env
+*.log
+.env
+.env.*
+!.env.example
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
