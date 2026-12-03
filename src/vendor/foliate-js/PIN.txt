@@ -1,0 +1,28 @@
+foliate-js vendor pin
+=====================
+
+upstream: https://github.com/johnfactotum/foliate-js
+commit:   78914aef4466eb960965702401634c2cb348e9b1
+date:     2026-05-01T21:24:25+02:00
+subject:  Use original hrefs for external links and add isExternal in fb2.js (#129)
+vendored: 2026-12-31
+license:  MIT (see LICENSE in this directory)
+
+Files copied from the pinned commit:
+  epub.js, epubcfi.js, fixed-layout.js, overlayer.js, paginator.js,
+  progress.js, search.js, text-walker.js, tts.js, LICENSE
+  vendor/zip.js (upstream's vendored zip.js; used by the zip loader)
+
+Files copied with a local modification:
+  view.js
+    LUME PATCH: makeBook() only handles zip-based EPUB files. The upstream
+    CBZ, FB2/FBZ, MOBI/KF8, PDF and directory branches were removed because
+    those format adapters are not vendored. No other line of view.js differs
+    from the pinned commit.
+
+Not vendored (unused by Lume; formats other than reflowable EPUB):
+  pdf.js, vendor/pdfjs/ (12.7 MB), mobi.js, fb2.js, comic-book.js, dict.js,
+  opds.js, uri-template.js, footnotes.js, quote-image.js, reader.js,
+  reader.html, ui/, rollup/, tests/, package.json, package-lock.json.
+
+See docs/foliate-js-notes.md for the verified API surface and CSP setup.
