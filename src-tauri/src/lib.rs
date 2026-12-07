@@ -1,3 +1,17 @@
+/// Reads a picked book file and returns its raw bytes to the frontend.
+/// The frontend turns the bytes into a `File` and parses it with foliate-js.
+#[tauri::command]
+fn read_book_file(path: String) -> Result<tauri::ipc::Response, String> {
+    let metadata = std::fs::metadata(&path)
+        .map_err(|error| format!("Cannot open file \"{path}\": {error}"))?;
+    if !metadata.is_file() {
+        return Err(format!("Path is not a file: {path}"));
+    }
+    let bytes = std::fs::read(&path)
+        .map_err(|error| format!("Cannot read file \"{path}\": {error}"))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[cfg(debug_assertions)]
 #[tauri::command]
 fn e2e_open_file_by_path(path: String) -> Result<String, String> {
@@ -12,10 +26,17 @@ fn e2e_open_file_by_path(path: String) -> Result<String, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_log::Builder::new().build());
+        .plugin(tauri_plugin_log::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init());
 
     #[cfg(debug_assertions)]
-    let builder = builder.invoke_handler(tauri::generate_handler![e2e_open_file_by_path]);
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        read_book_file,
+        e2e_open_file_by_path
+    ]);
+
+    #[cfg(not(debug_assertions))]
+    let builder = builder.invoke_handler(tauri::generate_handler![read_book_file]);
 
     builder
         .run(tauri::generate_context!())
