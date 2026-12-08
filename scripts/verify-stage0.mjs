@@ -12,6 +12,9 @@ import os from 'node:os';
 const root = path.resolve(import.meta.dirname, '..');
 const isWindows = process.platform === 'win32';
 const mode = process.argv[2] ?? 'all';
+// Stage 1 replaced the Stage 0 "Hello Reader" placeholder with the reader
+// empty state; the styled-shell checks below apply to the current shell.
+const EXPECTED_HEADING = 'Open an EPUB to start reading';
 
 function assert(condition, message) {
   if (!condition) {
@@ -253,7 +256,7 @@ async function checkPlaceholder(port, expectUrlPart, timeoutMs) {
       returnByValue: true,
     });
     snapshot = response.result?.value ?? null;
-    if (snapshot && snapshot.readyState === 'complete' && snapshot.text === 'Hello Reader') {
+    if (snapshot && snapshot.readyState === 'complete' && snapshot.text === EXPECTED_HEADING) {
       break;
     }
     await sleep(300);
@@ -261,7 +264,10 @@ async function checkPlaceholder(port, expectUrlPart, timeoutMs) {
   cdp.close();
 
   assert(snapshot, 'Could not evaluate the rendered page');
-  assert(snapshot.text === 'Hello Reader', `Expected h1 "Hello Reader", got ${JSON.stringify(snapshot.text)}`);
+  assert(
+    snapshot.text === EXPECTED_HEADING,
+    `Expected h1 ${JSON.stringify(EXPECTED_HEADING)}, got ${JSON.stringify(snapshot.text)}`,
+  );
   const rgbClose = (actual, expected, tolerance = 3) => {
     const match = actual.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
     if (!match) return false;
@@ -278,8 +284,8 @@ async function checkPlaceholder(port, expectUrlPart, timeoutMs) {
     `Expected Tailwind text-white (~rgb(255, 255, 255)), got ${snapshot.h1Color} (raw ${snapshot.h1ColorRaw})`,
   );
   assert(
-    snapshot.h1FontSize === '36px',
-    `Expected Tailwind text-4xl (36px), got ${snapshot.h1FontSize}`,
+    snapshot.h1FontSize === '24px',
+    `Expected Tailwind text-2xl (24px), got ${snapshot.h1FontSize}`,
   );
   assert(
     snapshot.h1FontWeight === '700',
