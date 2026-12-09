@@ -1,6 +1,12 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { makeBook } from '../vendor/foliate-js/view.js';
-import type { FoliateBook, View as FoliateView } from '../vendor/foliate-js/view.js';
+import type {
+  FoliateBook,
+  FoliateRenderer,
+  View as FoliateView,
+} from '../vendor/foliate-js/view.js';
+import { enhanceCodeBlocks } from '../lib/code-blocks';
+import { HighlightCache } from '../lib/highlight-cache';
 import { pickEpubFile } from '../lib/file-picker';
 import {
   fileNameFromPath,
@@ -9,15 +15,37 @@ import {
 } from '../lib/navigation';
 import { formatOpenErrorDetail } from '../lib/open-error';
 import { createEpubFileFromPath } from '../lib/reader-file';
+import { shikiHighlighter } from '../lib/shiki';
+import {
+  applyReaderStyle,
+  applyTheme,
+  applyTypography,
+} from '../styles/reader-theme';
 import { usePreferencesStore } from '../stores/preferences';
 import { useReaderStore } from '../stores/reader';
 import { ErrorToast } from './ErrorToast';
+import { ReaderSettings } from './ReaderSettings';
 import { TocDrawer } from './TocDrawer';
 
 const secondaryButton =
-  'rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-slate-100 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40';
+  'rounded-md border border-[color:var(--app-border)] bg-[var(--app-control)] px-3 py-1.5 text-sm text-[var(--app-fg)] transition-colors hover:bg-[var(--app-control-hover)] disabled:cursor-not-allowed disabled:opacity-40';
 const primaryButton =
-  'rounded-md bg-sky-500 px-3 py-1.5 text-sm font-semibold text-slate-950 transition-colors hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50';
+  'rounded-md bg-[var(--app-accent)] px-3 py-1.5 text-sm font-semibold text-[var(--app-accent-fg)] transition-colors hover:bg-[var(--app-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50';
+
+type RenderableRenderer = FoliateRenderer & { render?: () => void };
+
+// Local font/module asset URLs are relative; make them absolute so they also
+// resolve inside blob: chapter iframes.
+const resolveAssetUrl = (url: string): string => new URL(url, window.location.href).href;
+
+function renderRenderer(view: FoliateView | null): void {
+  const renderer = view?.renderer as RenderableRenderer | undefined;
+  try {
+    renderer?.render?.();
+  } catch (error) {
+    console.warn('Failed to re-render foliate view', error);
+  }
+}
 
 export default function Reader() {
   const status = useReaderStore((state) => state.status);
@@ -26,13 +54,21 @@ export default function Reader() {
   const tocLabel = useReaderStore((state) => state.tocLabel);
   const progress = useReaderStore((state) => state.progress);
   const tocOpen = useReaderStore((state) => state.tocOpen);
+  const settingsOpen = useReaderStore((state) => state.settingsOpen);
   const errorToast = useReaderStore((state) => state.errorToast);
+  const hydrated = usePreferencesStore((state) => state.hydrated);
   const readingMode = usePreferencesStore((state) => state.readingMode);
+  const theme = usePreferencesStore((state) => state.theme);
+  const fontFamily = usePreferencesStore((state) => state.fontFamily);
+  const fontSize = usePreferencesStore((state) => state.fontSize);
+  const lineHeight = usePreferencesStore((state) => state.lineHeight);
+  const maxWidth = usePreferencesStore((state) => state.maxWidth);
 
   const viewportRef = useRef<HTMLElement | null>(null);
   const viewHostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<FoliateView | null>(null);
   const bookRef = useRef<FoliateBook | null>(null);
+  const cacheRef = useRef<HighlightCache>(new HighlightCache());
   const openTokenRef = useRef(0);
   // foliate-paginator ignores next()/prev()/goTo() while a page turn is still
   // finishing (#locked). Serialize navigation requests so rapid key presses,
@@ -115,6 +151,8 @@ export default function Reader() {
       const name = fileNameFromPath(path);
       disposeView();
       useReaderStore.getState().beginOpen(path, name);
+      const cache = new HighlightCache();
+      cacheRef.current = cache;
 
       try {
         const preferences = usePreferencesStore.getState();
@@ -136,8 +174,24 @@ export default function Reader() {
         bookRef.current = book;
 
         view.addEventListener('load', (event) => {
-          const { doc } = event.detail;
+          const { doc, index } = event.detail;
           doc.addEventListener('keydown', handleKeyDown);
+          // Apply theme tokens and the reader stylesheet synchronously so the
+          // chapter never flashes unstyled content.
+          applyReaderStyle(doc, usePreferencesStore.getState(), resolveAssetUrl);
+          void enhanceCodeBlocks(doc, shikiHighlighter, cache, index)
+            .then(async () => {
+              // Wait for the bundled fonts so the paginator can re-measure.
+              try {
+                await doc.fonts?.ready;
+              } catch {
+                // fonts.ready is best-effort
+              }
+              if (token === openTokenRef.current && viewRef.current === view) {
+                renderRenderer(view);
+              }
+            })
+            .catch((error) => console.warn('Failed to enhance code blocks', error));
         });
         view.addEventListener('relocate', (event) => {
           const detail = event.detail;
@@ -148,7 +202,7 @@ export default function Reader() {
           });
         });
         view.addEventListener('external-link', (event) => {
-          // Never open external windows from EPUB content in Stage 1.
+          // Never open external windows from EPUB content.
           event.preventDefault();
         });
 
@@ -160,6 +214,7 @@ export default function Reader() {
 
         const mode = usePreferencesStore.getState().readingMode;
         view.renderer.setAttribute('flow', mode === 'scroll' ? 'scrolled' : 'paginated');
+        view.renderer.setAttribute('max-inline-size', `${usePreferencesStore.getState().maxWidth}px`);
 
         // foliate-js's View.init() destructures its options argument, so pass {}.
         await view.init({});
@@ -259,19 +314,53 @@ export default function Reader() {
     view.renderer.setAttribute('flow', readingMode === 'scroll' ? 'scrolled' : 'paginated');
   }, [readingMode, status]);
 
+  // Theme switch: change data-theme only. Shiki is never re-run; its output
+  // already carries both --shiki-light and --shiki-dark variables.
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    const view = viewRef.current;
+    const renderer = view?.renderer;
+    if (!renderer) return;
+    const contents = renderer.getContents?.() ?? [];
+    for (const { doc } of contents) applyTheme(doc, theme);
+    // Refresh the paginator's margin background from the new theme.
+    if (contents.length > 0) renderRenderer(view);
+  }, [theme]);
+
+  // Typography and max width: update CSS variables live on the current chapter.
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    const renderer = view?.renderer;
+    if (!renderer) return;
+    const contents = renderer.getContents?.() ?? [];
+    for (const { doc } of contents) {
+      applyTypography(doc, { fontFamily, fontSize, lineHeight });
+    }
+    const widthValue = `${maxWidth}px`;
+    if (renderer.getAttribute('max-inline-size') !== widthValue) {
+      renderer.setAttribute('max-inline-size', widthValue);
+    } else if (contents.length > 0) {
+      renderRenderer(view);
+    }
+  }, [fontFamily, fontSize, lineHeight, maxWidth, status]);
+
   const ready = status === 'ready';
   const modeLabel = readingMode === 'paginated' ? 'Paginated' : 'Scrolled';
 
   return (
-    <main className="flex h-full flex-col overflow-hidden bg-slate-950 text-slate-100">
-      <header className="flex flex-wrap items-center gap-2 border-b border-slate-800 bg-slate-900/80 px-3 py-2">
-        <span className="mr-1 text-xs font-semibold tracking-[0.2em] text-sky-400 uppercase">
+    <main
+      data-theme={theme}
+      data-preferences-hydrated={hydrated ? 'true' : 'false'}
+      className="flex h-full flex-col overflow-hidden bg-[var(--app-bg)] text-[var(--app-fg)]"
+    >
+      <header className="flex flex-wrap items-center gap-2 border-b border-[color:var(--app-border)] bg-[var(--app-panel)] px-3 py-2">
+        <span className="mr-1 text-xs font-semibold tracking-[0.2em] text-[var(--app-accent-text)] uppercase">
           Lume
         </span>
         <span
           data-testid="book-name"
           title={bookName ?? undefined}
-          className="mr-2 max-w-[220px] truncate text-sm text-slate-300"
+          className="mr-2 max-w-[220px] truncate text-sm text-[var(--app-muted)]"
         >
           {bookName ?? 'No book open'}
         </span>
@@ -288,7 +377,7 @@ export default function Reader() {
           Contents
         </button>
 
-        <span className="mx-1 h-5 w-px bg-slate-800" aria-hidden="true" />
+        <span className="mx-1 h-5 w-px bg-[var(--app-border)]" aria-hidden="true" />
 
         <button
           type="button"
@@ -324,9 +413,24 @@ export default function Reader() {
         </button>
 
         <div className="ml-auto flex items-center gap-3">
-          <span data-testid="reader-progress" className="text-xs text-slate-400">
+          <span data-testid="reader-progress" className="text-xs text-[var(--app-muted)]">
             {Math.round(progress * 100)}%
           </span>
+          <div className="relative">
+            <button
+              type="button"
+              data-testid="settings-toggle-button"
+              aria-haspopup="dialog"
+              aria-expanded={settingsOpen}
+              onClick={() => useReaderStore.getState().toggleSettings()}
+              className={secondaryButton}
+            >
+              Settings
+            </button>
+            {settingsOpen && (
+              <ReaderSettings onClose={() => useReaderStore.getState().setSettingsOpen(false)} />
+            )}
+          </div>
           <button
             type="button"
             data-testid="open-epub-button"
@@ -356,22 +460,22 @@ export default function Reader() {
           aria-label="Reader viewport"
           tabIndex={0}
           onKeyDown={(event) => handleKeyDown(event.nativeEvent)}
-          className="relative min-w-0 flex-1 overflow-hidden bg-slate-900 outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-inset"
+          className="relative min-w-0 flex-1 overflow-hidden bg-[var(--reader-bg)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-accent)] focus-visible:ring-inset"
         >
           <div ref={viewHostRef} data-testid="reader-host" className="absolute inset-0" />
 
           {(status === 'idle' || status === 'error') && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-              <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/90 p-8 text-center shadow-2xl shadow-black/40">
-                <p className="mb-2 text-xs font-semibold tracking-[0.2em] text-sky-400 uppercase">
+              <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-[color:var(--app-border)] bg-[var(--app-panel)] p-8 text-center shadow-2xl shadow-black/20">
+                <p className="mb-2 text-xs font-semibold tracking-[0.2em] text-[var(--app-accent-text)] uppercase">
                   Lume
                 </p>
-                <h1 className="text-2xl font-bold tracking-tight text-white">
+                <h1 className="text-2xl font-bold tracking-tight text-[var(--app-fg)]">
                   {status === 'error'
                     ? 'Book could not be opened'
                     : 'Open an EPUB to start reading'}
                 </h1>
-                <p className="mt-2 text-sm text-slate-400">
+                <p className="mt-2 text-sm text-[var(--app-muted)]">
                   {status === 'error'
                     ? 'Try another file. Only DRM-free EPUB books are supported.'
                     : 'Pick an .epub file from your computer. Page turning, a table of contents, and reading modes are ready when you are.'}
@@ -394,11 +498,11 @@ export default function Reader() {
             <div
               role="status"
               data-testid="loading-indicator"
-              className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-slate-950/90 text-sm text-slate-200"
+              className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[var(--app-bg)] text-sm text-[var(--app-fg)]"
             >
               <span
                 aria-hidden="true"
-                className="h-8 w-8 animate-spin rounded-full border-2 border-slate-700 border-t-sky-400"
+                className="h-8 w-8 animate-spin rounded-full border-2 border-[color:var(--app-border)] border-t-[var(--app-accent)]"
               />
               <span>Opening {bookName ?? 'book'}…</span>
             </div>
