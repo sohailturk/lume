@@ -222,3 +222,169 @@ html[data-lume-reader='true'][data-theme='oled'] .shiki span {
   font-weight: var(--shiki-dark-font-weight, inherit) !important;
   text-decoration: var(--shiki-dark-text-decoration, inherit) !important;
 }
+
+/* ---------- Markdown Shadow DOM surface ---------- */
+
+.lume-md-scroller {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background-color: var(--reader-bg);
+  color: var(--reader-fg);
+}
+
+.lume-md-scroller[data-mode='scroll'] {
+  padding: 2rem 1.5rem 6rem;
+}
+
+.lume-md-scroller[data-mode='paginated'] {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.lume-md-scroller[data-mode='paginated']::-webkit-scrollbar {
+  display: none;
+}
+
+.lume-markdown {
+  box-sizing: border-box;
+  max-width: var(--reader-max-width, 720px);
+  margin: 0 auto;
+  overflow-wrap: break-word;
+  font-family: var(--reader-font-family, 'Source Serif 4', Georgia, serif) !important;
+  font-size: var(--reader-font-size, 18px) !important;
+  line-height: var(--reader-line-height, 1.6) !important;
+  color: var(--reader-fg) !important;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+.lume-markdown *,
+.lume-markdown *::before,
+.lume-markdown *::after {
+  box-sizing: border-box;
+}
+
+.lume-md-scroller[data-mode='paginated'] .lume-markdown {
+  margin: 0;
+  column-fill: auto;
+}
+
+.lume-markdown > :first-child {
+  margin-top: 0;
+}
+
+.lume-markdown h1 {
+  margin: 0 0 0.6em;
+  font-size: 2em;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--reader-heading);
+}
+
+.lume-markdown h2 {
+  margin: 1.4em 0 0.5em;
+  font-size: 1.5em;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--reader-heading);
+}
+
+.lume-markdown h3 {
+  margin: 1.2em 0 0.4em;
+  font-size: 1.2em;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--reader-heading);
+}
+
+.lume-markdown p,
+.lume-markdown ul,
+.lume-markdown ol,
+.lume-markdown blockquote,
+.lume-markdown pre,
+.lume-markdown table {
+  margin: 0 0 1em;
+}
+
+.lume-markdown ul {
+  padding-left: 1.5em;
+  list-style: disc;
+}
+
+.lume-markdown ol {
+  padding-left: 1.6em;
+  list-style: decimal;
+}
+
+.lume-markdown li {
+  margin: 0.25em 0;
+}
+
+.lume-markdown li > p {
+  margin-bottom: 0.5em;
+}
+
+.lume-markdown > p,
+.lume-markdown > ul,
+.lume-markdown > ol,
+.lume-markdown > blockquote,
+.lume-markdown > pre,
+.lume-markdown > table,
+.lume-markdown > h1,
+.lume-markdown > h2,
+.lume-markdown > h3 {
+  max-width: 100%;
+}
+
+.lume-markdown blockquote {
+  padding: 0.2em 1em;
+  border-left: 4px solid var(--reader-rule);
+  color: var(--reader-muted);
+}
+
+.lume-markdown :not(pre) > code {
+  padding: 0.15em 0.35em;
+  border: 1px solid var(--reader-code-border);
+  border-radius: 4px;
+  background-color: var(--reader-code-bg);
+  color: var(--reader-code-fg);
+  font-family: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.875em;
+}
+
+.lume-markdown img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1.25em 0;
+  border-radius: 6px;
+}
+
+.lume-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95em;
+}
+
+.lume-markdown th,
+.lume-markdown td {
+  padding: 0.4em 0.6em;
+  border: 1px solid var(--reader-rule);
+  text-align: left;
+}
+
+.lume-markdown th {
+  background-color: var(--reader-code-bg);
+}
+
+.lume-markdown a {
+  text-decoration: underline;
+}
+
+.lume-markdown hr {
+  margin: 2em 0;
+}
