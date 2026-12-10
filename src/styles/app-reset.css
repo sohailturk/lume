@@ -13,6 +13,8 @@ body,
 
 body {
   margin: 0;
+  background-color: var(--app-bg, #f8fafc);
+  color: var(--app-fg, #0f172a);
   font-family:
     "Segoe UI",
     system-ui,

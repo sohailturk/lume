@@ -64,6 +64,7 @@ export interface RendererContents {
 export interface FoliateRenderer extends HTMLElement {
   getContents(): RendererContents[];
   setStyles(styles: string | [string, string]): void;
+  render?(): void;
   goTo(target: { index: number; anchor?: unknown; select?: boolean }): Promise<void>;
   prev(distance?: number): Promise<void>;
   next(distance?: number): Promise<void>;
