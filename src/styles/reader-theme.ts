@@ -18,6 +18,16 @@ export const READER_THEMES: ReaderTheme[] = ['light', 'sepia', 'dark', 'oled'];
 /** Element id of the stylesheet element injected into each EPUB chapter document. */
 export const READER_STYLE_ID = 'lume-reader-style';
 
+/** Marker attribute on the root element inside the Markdown Shadow DOM. */
+export const MARKDOWN_ROOT_ATTR = 'data-lume-markdown-root';
+
+export const MARKDOWN_STYLE_ID = 'lume-markdown-style';
+
+const EPUB_READER_SELECTOR = "html[data-lume-reader='true']";
+const MARKDOWN_READER_SELECTOR = `[${MARKDOWN_ROOT_ATTR}='true']`;
+
+const SHADOW_HOST_RULES = ':host { display: block; position: absolute; inset: 0; }';
+
 export const READER_FONT_FAMILIES: Record<ReaderPreferences['fontFamily'], string> = {
   serif: '"Source Serif 4", Georgia, "Times New Roman", serif',
   sans: '"Inter", "Segoe UI", Arial, sans-serif',
@@ -63,17 +73,39 @@ export function buildReaderCss(resolveUrl: (url: string) => string): string {
   return `${buildFontFaceCss(resolveUrl)}\n${readerThemeCss}`;
 }
 
+/**
+ * Adapts the shared reader stylesheet for a Shadow DOM root: the EPUB `html`
+ * prefix becomes the Markdown root marker attribute. Tailwind never applies
+ * inside the shadow root.
+ */
+export function adaptReaderCssForShadow(css: string): string {
+  return css.split(EPUB_READER_SELECTOR).join(MARKDOWN_READER_SELECTOR);
+}
+
+/** Shadow-root stylesheet: local fonts + adapted reader theme + markdown rules. */
+export function buildShadowReaderCss(resolveUrl: (url: string) => string): string {
+  return `${buildFontFaceCss(resolveUrl)}\n${SHADOW_HOST_RULES}\n${adaptReaderCssForShadow(readerThemeCss)}`;
+}
+
 export function fontFamilyCssValue(fontFamily: ReaderPreferences['fontFamily']): string {
   return READER_FONT_FAMILIES[fontFamily];
+}
+
+/** Applies theme + typography CSS variables to a reader element root. */
+export function applyTypographyToElement(
+  element: HTMLElement,
+  prefs: TypographyPreferences,
+): void {
+  element.style.setProperty('--reader-font-family', fontFamilyCssValue(prefs.fontFamily));
+  element.style.setProperty('--reader-font-size', `${prefs.fontSize}px`);
+  element.style.setProperty('--reader-line-height', String(prefs.lineHeight));
 }
 
 /** Applies theme + typography CSS variables to a reader document root. */
 export function applyTypography(doc: Document, prefs: TypographyPreferences): void {
   const root = doc.documentElement;
   if (!root) return;
-  root.style.setProperty('--reader-font-family', fontFamilyCssValue(prefs.fontFamily));
-  root.style.setProperty('--reader-font-size', `${prefs.fontSize}px`);
-  root.style.setProperty('--reader-line-height', String(prefs.lineHeight));
+  applyTypographyToElement(root, prefs);
 }
 
 export function applyTheme(doc: Document, theme: ReaderTheme): void {

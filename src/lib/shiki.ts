@@ -118,6 +118,23 @@ async function ensureLanguage(
 }
 
 /**
+ * Loads a language grammar into the shared highlighter, lazily for languages
+ * outside the bundled set. Resolves to the loaded language name, or null when
+ * the language is unknown or could not be loaded.
+ */
+export async function loadLanguage(lang: string): Promise<string | null> {
+  const normalized = normalizeLanguage(lang);
+  if (!normalized) return null;
+  try {
+    const highlighter = await getHighlighter();
+    return await ensureLanguage(highlighter, normalized);
+  } catch (error) {
+    console.warn(`Shiki could not load language "${lang}"`, error);
+    return null;
+  }
+}
+
+/**
  * Highlights code with Shiki using the dual-theme CSS-variables approach.
  * Returns HTML (`<pre class="shiki">...</pre>`) or `null` when the language is
  * unknown or Shiki fails, so the caller can fall back to plain monospace.

@@ -2,11 +2,15 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  adaptReaderCssForShadow,
   buildFontFaceCss,
   buildReaderCss,
+  buildShadowReaderCss,
   CODE_FONT_FAMILY,
   FONT_FACE_SOURCES,
   fontFamilyCssValue,
+  MARKDOWN_ROOT_ATTR,
+  MARKDOWN_STYLE_ID,
   READER_STYLE_ID,
   READER_THEMES,
 } from '../styles/reader-theme';
@@ -70,6 +74,26 @@ describe('reader theme tokens', () => {
     expect(css).not.toMatch(/(^|\n)body\s*\{/);
     expect(css).not.toMatch(/(^|\n)pre\s*\{/);
     expect(READER_STYLE_ID).toBe('lume-reader-style');
+  });
+
+  it('adapts the reader stylesheet for the Markdown Shadow DOM root', () => {
+    expect(MARKDOWN_ROOT_ATTR).toBe('data-lume-markdown-root');
+    expect(MARKDOWN_STYLE_ID).toBe('lume-markdown-style');
+    const adapted = adaptReaderCssForShadow(css);
+    expect(adapted).not.toContain("html[data-lume-reader='true']");
+    expect(adapted).toContain(`[${MARKDOWN_ROOT_ATTR}='true'] body`);
+    expect(adapted).toContain(`[${MARKDOWN_ROOT_ATTR}='true'] pre {`);
+    expect(adapted).toContain(`[${MARKDOWN_ROOT_ATTR}='true'] .shiki span`);
+    expect(adapted).toContain(`[${MARKDOWN_ROOT_ATTR}='true'][data-theme='dark'] .shiki span`);
+
+    const shadowCss = buildShadowReaderCss((url) => url);
+    expect(shadowCss).toContain(':host {');
+    expect(shadowCss).toContain('@font-face');
+    expect(shadowCss).toContain('.lume-markdown');
+    expect(shadowCss).toContain('overflow-x: auto !important');
+    // Tailwind utilities must never be imported into the shadow stylesheet.
+    expect(shadowCss).not.toContain('@tailwind');
+    expect(shadowCss).not.toContain('tailwindcss');
   });
 });
 
