@@ -1,7 +1,11 @@
+use tauri::Manager;
+
 /// Reads a picked book file and returns its raw bytes to the frontend.
 /// The frontend turns the bytes into a `File` and parses it with foliate-js.
+/// For Markdown files, the containing directory is added to the asset protocol
+/// scope so relative local images can be loaded via `convertFileSrc`.
 #[tauri::command]
-fn read_book_file(path: String) -> Result<tauri::ipc::Response, String> {
+fn read_book_file(app: tauri::AppHandle, path: String) -> Result<tauri::ipc::Response, String> {
     let metadata = std::fs::metadata(&path)
         .map_err(|error| format!("Cannot open file \"{path}\": {error}"))?;
     if !metadata.is_file() {
@@ -9,6 +13,15 @@ fn read_book_file(path: String) -> Result<tauri::ipc::Response, String> {
     }
     let bytes = std::fs::read(&path)
         .map_err(|error| format!("Cannot read file \"{path}\": {error}"))?;
+    if std::path::Path::new(&path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+    {
+        if let Some(directory) = std::path::Path::new(&path).parent() {
+            let _ = app.asset_protocol_scope().allow_directory(directory, true);
+        }
+    }
     Ok(tauri::ipc::Response::new(bytes))
 }
 
