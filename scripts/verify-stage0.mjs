@@ -275,13 +275,14 @@ async function checkPlaceholder(port, expectUrlPart, timeoutMs) {
       (index) => Math.abs(Number(match[index]) - expected[index - 1]) <= tolerance,
     );
   };
+  // Stage 2: app chrome follows the theme tokens; the default theme is light.
   assert(
-    rgbClose(snapshot.mainBackground, [2, 6, 23]),
-    `Expected Tailwind bg-slate-950 (~rgb(2, 6, 23)), got ${snapshot.mainBackground} (raw ${snapshot.mainBackgroundRaw})`,
+    rgbClose(snapshot.mainBackground, [248, 250, 252]),
+    `Expected light theme --app-bg (#f8fafc ~rgb(248, 250, 252)), got ${snapshot.mainBackground} (raw ${snapshot.mainBackgroundRaw})`,
   );
   assert(
-    rgbClose(snapshot.h1Color, [255, 255, 255]),
-    `Expected Tailwind text-white (~rgb(255, 255, 255)), got ${snapshot.h1Color} (raw ${snapshot.h1ColorRaw})`,
+    rgbClose(snapshot.h1Color, [15, 23, 42]),
+    `Expected light theme --app-fg (#0f172a ~rgb(15, 23, 42)), got ${snapshot.h1Color} (raw ${snapshot.h1ColorRaw})`,
   );
   assert(
     snapshot.h1FontSize === '24px',
