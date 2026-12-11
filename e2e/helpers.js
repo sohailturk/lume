@@ -99,6 +99,45 @@ export async function waitForReady(timeout = 30000) {
   );
 }
 
+/** Snapshot of the Markdown Shadow DOM surface state. */
+export async function markdownSnapshot() {
+  return browser.execute(() => {
+    const host = document.querySelector('[data-testid="markdown-surface"]');
+    const root = host?.shadowRoot ?? null;
+    const scroller = root?.querySelector('[data-testid="markdown-scroller"]') ?? null;
+    const article = root?.querySelector('[data-testid="markdown-content"]') ?? null;
+    const active = document.activeElement;
+    const toast = document.querySelector('[data-testid="error-toast"]');
+    const loading = document.querySelector('[data-testid="loading-indicator"]');
+    return {
+      surfaceExists: !!host,
+      shadowExists: !!root,
+      text: article?.innerText ?? '',
+      mode: scroller?.dataset.mode ?? null,
+      scrollTop: scroller?.scrollTop ?? 0,
+      scrollLeft: scroller?.scrollLeft ?? 0,
+      activeTestId: active?.getAttribute?.('data-testid') ?? null,
+      loadingVisible: !!loading,
+      toastVisible: !!toast,
+      toastText: toast?.innerText ?? '',
+      bookName: document.querySelector('[data-testid="book-name"]')?.textContent ?? null,
+      tocOpen: !!document.querySelector('[data-testid="toc-drawer"]'),
+      lightDomMarkdownCount: document.querySelectorAll('.lume-markdown').length,
+      lightDomHeadingCount: document.querySelectorAll('h1, h2, h3').length,
+    };
+  });
+}
+
+export async function waitForMarkdownReady(timeout = 30000) {
+  await browser.waitUntil(
+    async () => {
+      const snap = await markdownSnapshot();
+      return snap.surfaceExists && snap.shadowExists && !snap.loadingVisible && snap.text.length > 0;
+    },
+    { timeout, interval: 100, timeoutMsg: 'Timed out waiting for Markdown surface to become ready' },
+  );
+}
+
 /** Make sure the next chapter navigation test starts in paginated mode. */
 export async function ensurePaginatedMode() {
   const button = await $('[data-testid="mode-toggle-button"]');

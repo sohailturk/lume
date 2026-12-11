@@ -106,14 +106,14 @@ describe('Page navigation', () => {
     // Close the drawer, then focus a toolbar button (not the viewport).
     await $('[data-testid="toc-close-button"]').click();
     await browser.execute(() => {
-      document.querySelector('[data-testid="open-epub-button"]').focus();
+      document.querySelector('[data-testid="open-book-button"]').focus();
     });
     await browser.keys('ArrowRight');
     await browser.pause(400);
     snap = await readerSnapshot();
     assert.equal(snap.index, 0, 'arrow keys must not turn pages when the viewport is not focused');
     assert.equal(snap.rendererPage, 1);
-    assert.equal(snap.activeTestId, 'open-epub-button');
+    assert.equal(snap.activeTestId, 'open-book-button');
 
     // Focusing the viewport again makes arrows work.
     await browser.execute(() => {

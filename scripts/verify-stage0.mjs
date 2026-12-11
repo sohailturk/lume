@@ -14,7 +14,7 @@ const isWindows = process.platform === 'win32';
 const mode = process.argv[2] ?? 'all';
 // Stage 1 replaced the Stage 0 "Hello Reader" placeholder with the reader
 // empty state; the styled-shell checks below apply to the current shell.
-const EXPECTED_HEADING = 'Open an EPUB to start reading';
+const EXPECTED_HEADING = 'Open an EPUB or Markdown file to start reading';
 
 function assert(condition, message) {
   if (!condition) {
