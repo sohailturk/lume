@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { BookFormat } from '../types';
 import type { TocItem } from '../vendor/foliate-js/view.js';
 
 export type ReaderStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -11,6 +12,7 @@ export interface ErrorToast {
 
 export interface ReaderState {
   status: ReaderStatus;
+  format: BookFormat | null;
   bookPath: string | null;
   bookName: string | null;
   toc: TocItem[];
@@ -21,8 +23,8 @@ export interface ReaderState {
   tocOpen: boolean;
   settingsOpen: boolean;
 
-  beginOpen: (path: string, name: string) => void;
-  succeedOpen: (args: { path: string; name: string; toc: TocItem[] }) => void;
+  beginOpen: (path: string, name: string, format: BookFormat) => void;
+  succeedOpen: (args: { path: string; name: string; toc: TocItem[]; format: BookFormat }) => void;
   failOpen: (detail: string) => void;
   showError: (title: string, detail: string) => void;
   dismissToast: () => void;
@@ -36,6 +38,7 @@ export interface ReaderState {
 
 const initialState = {
   status: 'idle' as ReaderStatus,
+  format: null as BookFormat | null,
   bookPath: null,
   bookName: null,
   toc: [] as TocItem[],
@@ -51,9 +54,10 @@ let toastCounter = 0;
 
 export const useReaderStore = create<ReaderState>((set) => ({
   ...initialState,
-  beginOpen: (path, name) =>
+  beginOpen: (path, name, format) =>
     set({
       status: 'loading',
+      format,
       bookPath: path,
       bookName: name,
       toc: [],
@@ -63,9 +67,10 @@ export const useReaderStore = create<ReaderState>((set) => ({
       errorToast: null,
       tocOpen: false,
     }),
-  succeedOpen: ({ path, name, toc }) =>
+  succeedOpen: ({ path, name, toc, format }) =>
     set({
       status: 'ready',
+      format,
       bookPath: path,
       bookName: name,
       toc,
@@ -74,6 +79,7 @@ export const useReaderStore = create<ReaderState>((set) => ({
   failOpen: (detail) =>
     set({
       status: 'error',
+      format: null,
       toc: [],
       bookPath: null,
       errorToast: {

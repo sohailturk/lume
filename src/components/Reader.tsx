@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { makeBook } from '../vendor/foliate-js/view.js';
 import type {
   FoliateBook,
@@ -7,14 +7,21 @@ import type {
 } from '../vendor/foliate-js/view.js';
 import { enhanceCodeBlocks } from '../lib/code-blocks';
 import { HighlightCache } from '../lib/highlight-cache';
-import { pickEpubFile } from '../lib/file-picker';
+import { pickBookFile } from '../lib/file-picker';
+import { createMarkdownImageResolver } from '../lib/markdown-images';
 import {
+  headingsToToc,
+  renderMarkdown,
+  type MarkdownHeading,
+} from '../lib/markdown-pipeline';
+import {
+  bookFormatFromPath,
   fileNameFromPath,
   isEditableElement,
   resolveArrowAction,
 } from '../lib/navigation';
 import { formatOpenErrorDetail } from '../lib/open-error';
-import { createEpubFileFromPath } from '../lib/reader-file';
+import { createEpubFileFromPath, readMarkdownTextFromPath } from '../lib/reader-file';
 import { shikiHighlighter } from '../lib/shiki';
 import {
   applyReaderStyle,
@@ -25,6 +32,11 @@ import { usePreferencesStore } from '../stores/preferences';
 import { useReaderStore } from '../stores/reader';
 import { ErrorToast } from './ErrorToast';
 import { ReaderSettings } from './ReaderSettings';
+import {
+  ReaderSurface,
+  type MarkdownLocation,
+  type MarkdownSurfaceHandle,
+} from './ReaderSurface';
 import { TocDrawer } from './TocDrawer';
 
 const secondaryButton =
@@ -64,10 +76,15 @@ export default function Reader() {
   const lineHeight = usePreferencesStore((state) => state.lineHeight);
   const maxWidth = usePreferencesStore((state) => state.maxWidth);
 
+  const [markdownDoc, setMarkdownDoc] = useState<{
+    html: string;
+    headings: MarkdownHeading[];
+  } | null>(null);
   const viewportRef = useRef<HTMLElement | null>(null);
   const viewHostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<FoliateView | null>(null);
   const bookRef = useRef<FoliateBook | null>(null);
+  const markdownRef = useRef<MarkdownSurfaceHandle | null>(null);
   const cacheRef = useRef<HighlightCache>(new HighlightCache());
   const openTokenRef = useRef(0);
   // foliate-paginator ignores next()/prev()/goTo() while a page turn is still
@@ -115,12 +132,20 @@ export default function Reader() {
   }, []);
 
   const goNext = useCallback(() => {
+    if (useReaderStore.getState().format === 'md') {
+      markdownRef.current?.nextPage();
+      return;
+    }
     const view = viewRef.current;
     if (!view) return;
     void queueNavigation(view, (target) => target.next());
   }, [queueNavigation]);
 
   const goPrev = useCallback(() => {
+    if (useReaderStore.getState().format === 'md') {
+      markdownRef.current?.prevPage();
+      return;
+    }
     const view = viewRef.current;
     if (!view) return;
     void queueNavigation(view, (target) => target.prev());
@@ -139,24 +164,52 @@ export default function Reader() {
       ctrlKey: event.ctrlKey,
       metaKey: event.metaKey,
     });
-    if (!action || !viewRef.current) return;
+    const canNavigate =
+      viewRef.current !== null ||
+      (useReaderStore.getState().format === 'md' && markdownRef.current !== null);
+    if (!action || !canNavigate) return;
     event.preventDefault();
     if (action === 'next') goNext();
     else goPrev();
   }, [goNext, goPrev]);
 
+  const handleMarkdownLocation = useCallback((location: MarkdownLocation) => {
+    useReaderStore.getState().setLocation(location);
+  }, []);
+
   const openBookPath = useCallback(
     async (path: string) => {
       const token = (openTokenRef.current += 1);
       const name = fileNameFromPath(path);
+      const format = bookFormatFromPath(path);
       disposeView();
-      useReaderStore.getState().beginOpen(path, name);
+      markdownRef.current = null;
+      setMarkdownDoc(null);
+      useReaderStore.getState().beginOpen(path, name, format);
       const cache = new HighlightCache();
       cacheRef.current = cache;
 
       try {
         const preferences = usePreferencesStore.getState();
         if (!preferences.hydrated) await preferences.hydrate();
+
+        if (format === 'md') {
+          const source = await readMarkdownTextFromPath(path);
+          if (token !== openTokenRef.current) return;
+          const rendered = await renderMarkdown(source, {
+            resolveImageSrc: createMarkdownImageResolver(path),
+          });
+          if (token !== openTokenRef.current) return;
+          setMarkdownDoc({ html: rendered.html, headings: rendered.headings });
+          useReaderStore.getState().succeedOpen({
+            path,
+            name,
+            toc: headingsToToc(rendered.headings),
+            format,
+          });
+          focusViewport();
+          return;
+        }
 
         const file = await createEpubFileFromPath(path);
         const book = await makeBook(file);
@@ -223,11 +276,17 @@ export default function Reader() {
           return;
         }
 
-        useReaderStore.getState().succeedOpen({ path, name, toc: book.toc ?? [] });
+        useReaderStore.getState().succeedOpen({
+          path,
+          name,
+          toc: book.toc ?? [],
+          format,
+        });
         focusViewport();
       } catch (error) {
         if (token !== openTokenRef.current) return;
         disposeView();
+        setMarkdownDoc(null);
         console.warn('Failed to open book', error);
         useReaderStore.getState().failOpen(formatOpenErrorDetail(name, error));
       }
@@ -237,7 +296,7 @@ export default function Reader() {
 
   const handleOpenClick = useCallback(async () => {
     try {
-      const path = await pickEpubFile();
+      const path = await pickBookFile();
       if (path) await openBookPath(path);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -253,8 +312,20 @@ export default function Reader() {
 
   const handleTocSelect = useCallback(
     (href: string) => {
-      const view = viewRef.current;
       useReaderStore.getState().setTocOpen(false);
+      if (useReaderStore.getState().format === 'md') {
+        const raw = href.startsWith('#') ? href.slice(1) : href;
+        let id = raw;
+        try {
+          id = decodeURIComponent(raw);
+        } catch {
+          // Keep the raw fragment if it is not valid percent-encoding.
+        }
+        markdownRef.current?.scrollToHeading(id);
+        focusViewport();
+        return;
+      }
+      const view = viewRef.current;
       if (!view) return;
       void queueNavigation(view, (target) => target.goTo(href)).finally(() => focusViewport());
     },
@@ -433,13 +504,13 @@ export default function Reader() {
           </div>
           <button
             type="button"
-            data-testid="open-epub-button"
+            data-testid="open-book-button"
             onClick={() => {
               void handleOpenClick();
             }}
             className={primaryButton}
           >
-            Open EPUB
+            Open Book
           </button>
         </div>
       </header>
@@ -464,6 +535,14 @@ export default function Reader() {
         >
           <div ref={viewHostRef} data-testid="reader-host" className="absolute inset-0" />
 
+          {status === 'ready' && markdownDoc && (
+            <ReaderSurface
+              ref={markdownRef}
+              html={markdownDoc.html}
+              onLocation={handleMarkdownLocation}
+            />
+          )}
+
           {(status === 'idle' || status === 'error') && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
               <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-[color:var(--app-border)] bg-[var(--app-panel)] p-8 text-center shadow-2xl shadow-black/20">
@@ -473,12 +552,12 @@ export default function Reader() {
                 <h1 className="text-2xl font-bold tracking-tight text-[var(--app-fg)]">
                   {status === 'error'
                     ? 'Book could not be opened'
-                    : 'Open an EPUB to start reading'}
+                    : 'Open an EPUB or Markdown file to start reading'}
                 </h1>
                 <p className="mt-2 text-sm text-[var(--app-muted)]">
                   {status === 'error'
-                    ? 'Try another file. Only DRM-free EPUB books are supported.'
-                    : 'Pick an .epub file from your computer. Page turning, a table of contents, and reading modes are ready when you are.'}
+                    ? 'Try another file. Only DRM-free EPUB books and Markdown files are supported.'
+                    : 'Pick an .epub or .md file from your computer. Page turning, a table of contents, and reading modes are ready when you are.'}
                 </p>
                 <button
                   type="button"
@@ -488,7 +567,7 @@ export default function Reader() {
                   }}
                   className={`${primaryButton} mt-5`}
                 >
-                  Open EPUB
+                  Open Book
                 </button>
               </div>
             </div>

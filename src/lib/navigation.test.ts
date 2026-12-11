@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { fileNameFromPath, isEditableElement, resolveArrowAction } from './navigation';
+import {
+  bookFormatFromPath,
+  fileNameFromPath,
+  isEditableElement,
+  resolveArrowAction,
+} from './navigation';
 
 function fakeElement(tagName: string, extra: Record<string, unknown> = {}) {
   return { tagName, isContentEditable: false, ...extra } as unknown as Element;
@@ -49,5 +54,13 @@ describe('fileNameFromPath', () => {
     expect(fileNameFromPath('C:\\books\\sample-code.epub')).toBe('sample-code.epub');
     expect(fileNameFromPath('/home/reader/sample-code.epub')).toBe('sample-code.epub');
     expect(fileNameFromPath('sample-code.epub')).toBe('sample-code.epub');
+  });
+});
+
+describe('bookFormatFromPath', () => {
+  it('recognizes .md files case-insensitively and treats .epub as EPUB', () => {
+    expect(bookFormatFromPath('C:\\books\\sample-technical.md')).toBe('md');
+    expect(bookFormatFromPath('C:\\books\\NOTES.MD')).toBe('md');
+    expect(bookFormatFromPath('C:\\books\\sample-code.epub')).toBe('epub');
   });
 });

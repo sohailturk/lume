@@ -16,3 +16,13 @@ export async function createEpubFileFromPath(path: string): Promise<File> {
   const bytes = await readBookFile(path);
   return new File([bytes], fileNameFromPath(path), { type: 'application/epub+zip' });
 }
+
+/** Decodes UTF-8 book text, stripping an optional BOM. */
+export function decodeUtf8Text(buffer: ArrayBuffer): string {
+  return new TextDecoder('utf-8').decode(buffer).replace(/^\uFEFF/, '');
+}
+
+export async function readMarkdownTextFromPath(path: string): Promise<string> {
+  const bytes = await readBookFile(path);
+  return decodeUtf8Text(bytes);
+}

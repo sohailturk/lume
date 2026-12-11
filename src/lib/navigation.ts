@@ -1,3 +1,5 @@
+import type { BookFormat } from '../types';
+
 export type ArrowAction = 'prev' | 'next';
 
 export interface ArrowKeyState {
@@ -30,4 +32,9 @@ export function resolveArrowAction(key: string, state: ArrowKeyState): ArrowActi
 export function fileNameFromPath(filePath: string): string {
   const parts = filePath.split(/[\\/]/);
   return parts[parts.length - 1] || filePath;
+}
+
+/** Markdown files open in the Markdown surface; everything else is EPUB. */
+export function bookFormatFromPath(filePath: string): BookFormat {
+  return /\.md$/i.test(filePath) ? 'md' : 'epub';
 }
