@@ -1,0 +1,83 @@
+import { invoke } from '@tauri-apps/api/core';
+import type { BookFormat } from '../types';
+import {
+  coverFileName,
+  generateUuidV4,
+  resolveBookAuthor,
+  resolveBookTitle,
+  type LibraryBook,
+} from './library';
+
+export interface BookMetaSource {
+  metadata?: unknown;
+  getCover?: () => Promise<{ size: number; type: string; arrayBuffer(): Promise<ArrayBuffer> } | null>;
+}
+
+export interface RegisterBookArgs {
+  path: string;
+  format: BookFormat;
+  epubBook?: BookMetaSource | null;
+  markdownSource?: string;
+  now?: string;
+}
+
+interface BookInput {
+  id: string;
+  title: string;
+  author: string;
+  filePath: string;
+  format: BookFormat;
+  coverPath: string | null;
+  addedAt: string;
+  lastOpenedAt: string | null;
+}
+
+/**
+ * Imports a book into the library (or updates the existing row for the same
+ * file path) and marks it as opened. EPUB metadata and cover come from
+ * foliate-js; Markdown title comes from the first H1.
+ */
+export async function registerBookInLibrary(args: RegisterBookArgs): Promise<LibraryBook> {
+  const id = generateUuidV4();
+  const now = args.now ?? new Date().toISOString();
+  const metadata = (args.epubBook?.metadata ?? {}) as Record<string, unknown>;
+
+  const title = resolveBookTitle({
+    filePath: args.path,
+    format: args.format,
+    epubTitle: metadata.title,
+    markdownSource: args.markdownSource,
+  });
+  const author = resolveBookAuthor(args.format, metadata.author);
+
+  let coverPath: string | null = null;
+  if (args.format === 'epub' && args.epubBook?.getCover) {
+    try {
+      const cover = await args.epubBook.getCover();
+      if (cover && cover.size > 0) {
+        const bytes = new Uint8Array(await cover.arrayBuffer());
+        const fileName = coverFileName(id, cover.type);
+        coverPath = await invoke<string>('save_cover', {
+          fileName,
+          data: Array.from(bytes),
+        });
+      }
+    } catch (error) {
+      console.warn('Could not save book cover', error);
+    }
+  }
+
+  const book: BookInput = {
+    id,
+    title,
+    author,
+    filePath: args.path,
+    format: args.format,
+    coverPath,
+    addedAt: now,
+    lastOpenedAt: now,
+  };
+  const record = await invoke<LibraryBook>('import_book', { book });
+  await invoke('mark_book_opened', { id: record.id, openedAt: now });
+  return { ...record, lastOpenedAt: now, exists: true };
+}
