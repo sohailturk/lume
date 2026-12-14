@@ -1,5 +1,11 @@
 import { create } from 'zustand';
+import { invoke } from '@tauri-apps/api/core';
 import type { ReaderPreferences } from '../types';
+import {
+  migrateLocalStoragePreferences,
+  PREFERENCE_MIGRATION_KEY,
+  type RawPreferenceBackend,
+} from '../lib/preferences-migration';
 
 export const DEFAULT_READER_PREFERENCES: ReaderPreferences = {
   theme: 'light',
@@ -81,6 +87,68 @@ export function createLocalStoragePreferencesStore(
   };
 }
 
+/** SQLite-backed PreferencesStore (Stage 4). Values are JSON in `preferences`. */
+export function createSqlitePreferencesStore(
+  call: typeof invoke = invoke,
+): PreferencesStore {
+  return {
+    async get(key) {
+      try {
+        const raw = await call<string | null>('get_preference', { key });
+        if (raw == null) return undefined;
+        const parsed: unknown = JSON.parse(raw);
+        return isValidPreference(key, parsed) ? parsed : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    async set(key, value) {
+      try {
+        await call('set_preference', { key, value: JSON.stringify(value) });
+      } catch (error) {
+        console.warn('Failed to save preference', key, error);
+      }
+    },
+  };
+}
+
+const rawSqliteBackend: RawPreferenceBackend = {
+  async getRaw(key) {
+    return invoke<string | null>('get_preference', { key });
+  },
+  async setRaw(key, value) {
+    await invoke('set_preference', { key, value });
+  },
+};
+
+let migrationPromise: Promise<void> | null = null;
+
+/** Moves Stage 2 localStorage preferences into SQLite once and clears them. */
+export function runPreferenceMigration(): Promise<void> {
+  if (!migrationPromise) {
+    migrationPromise = (async () => {
+      if (typeof localStorage === 'undefined') return;
+      try {
+        await migrateLocalStoragePreferences({
+          storage: localStorage,
+          backend: rawSqliteBackend,
+          prefix: PREFERENCE_STORAGE_PREFIX,
+          isValid: (key, value) =>
+            PREFERENCE_KEYS.includes(key as keyof ReaderPreferences) &&
+            isValidPreference(key as keyof ReaderPreferences, value),
+          onError: (key, error) => console.warn('Could not migrate preference', key, error),
+        });
+      } catch (error) {
+        console.warn('Preference migration failed; will retry on next launch', error);
+        migrationPromise = null;
+      }
+    })();
+  }
+  return migrationPromise;
+}
+
+export { PREFERENCE_MIGRATION_KEY };
+
 export interface PreferencesState extends ReaderPreferences {
   hydrated: boolean;
   hydrate: () => Promise<void>;
@@ -97,6 +165,7 @@ export function createPreferencesStore(backend: PreferencesStore) {
     ...DEFAULT_READER_PREFERENCES,
     hydrated: false,
     hydrate: async () => {
+      await runPreferenceMigration();
       const loaded = await Promise.all(
         PREFERENCE_KEYS.map(async (key) => [key, await backend.get(key)] as const),
       );
@@ -118,7 +187,6 @@ export function createPreferencesStore(backend: PreferencesStore) {
 }
 
 export const localStoragePreferencesStore = createLocalStoragePreferencesStore();
+export const sqlitePreferencesStore = createSqlitePreferencesStore();
 
-export const usePreferencesStore = createPreferencesStore(
-  localStoragePreferencesStore,
-);
+export const usePreferencesStore = createPreferencesStore(sqlitePreferencesStore);
