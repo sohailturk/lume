@@ -8,6 +8,8 @@ import type {
 import { enhanceCodeBlocks } from '../lib/code-blocks';
 import { HighlightCache } from '../lib/highlight-cache';
 import { pickBookFile } from '../lib/file-picker';
+import { registerBookInLibrary, type RegisterBookArgs } from '../lib/library-import';
+import { useLibraryStore } from '../stores/library';
 import { createMarkdownImageResolver } from '../lib/markdown-images';
 import {
   headingsToToc,
@@ -50,6 +52,17 @@ type RenderableRenderer = FoliateRenderer & { render?: () => void };
 // resolve inside blob: chapter iframes.
 const resolveAssetUrl = (url: string): string => new URL(url, window.location.href).href;
 
+async function saveBookToLibrary(args: RegisterBookArgs): Promise<void> {
+  try {
+    await registerBookInLibrary(args);
+    await useLibraryStore.getState().loadBooks();
+  } catch (error) {
+    console.warn('Failed to save book in library', error);
+    const detail = error instanceof Error ? error.message : String(error);
+    useReaderStore.getState().showError('Could not save book to library', detail);
+  }
+}
+
 function renderRenderer(view: FoliateView | null): void {
   const renderer = view?.renderer as RenderableRenderer | undefined;
   try {
@@ -68,6 +81,7 @@ export default function Reader() {
   const tocOpen = useReaderStore((state) => state.tocOpen);
   const settingsOpen = useReaderStore((state) => state.settingsOpen);
   const errorToast = useReaderStore((state) => state.errorToast);
+  const pendingOpenPath = useLibraryStore((state) => state.pendingOpenPath);
   const hydrated = usePreferencesStore((state) => state.hydrated);
   const readingMode = usePreferencesStore((state) => state.readingMode);
   const theme = usePreferencesStore((state) => state.theme);
@@ -200,6 +214,8 @@ export default function Reader() {
             resolveImageSrc: createMarkdownImageResolver(path),
           });
           if (token !== openTokenRef.current) return;
+          await saveBookToLibrary({ path, format, markdownSource: source });
+          if (token !== openTokenRef.current) return;
           setMarkdownDoc({ html: rendered.html, headings: rendered.headings });
           useReaderStore.getState().succeedOpen({
             path,
@@ -213,6 +229,11 @@ export default function Reader() {
 
         const file = await createEpubFileFromPath(path);
         const book = await makeBook(file);
+        if (token !== openTokenRef.current) {
+          book.destroy?.();
+          return;
+        }
+        await saveBookToLibrary({ path, format, epubBook: book });
         if (token !== openTokenRef.current) {
           book.destroy?.();
           return;
@@ -297,14 +318,14 @@ export default function Reader() {
   const handleOpenClick = useCallback(async () => {
     try {
       const path = await pickBookFile();
-      if (path) await openBookPath(path);
+      if (path) useLibraryStore.getState().requestOpenPath(path);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       useReaderStore
         .getState()
         .showError('Could not open file picker', detail || 'Unknown error');
     }
-  }, [openBookPath]);
+  }, []);
 
   const handleToggleToc = useCallback(() => {
     useReaderStore.getState().toggleToc();
@@ -366,17 +387,13 @@ export default function Reader() {
     };
   }, [disposeView]);
 
-  // Debug/test bridge dispatches this event after validating a path.
+  // Opening a book is requested through the library store (picker, library
+  // card click, or the debug/test bridge event).
   useEffect(() => {
-    const onOpenRequest = (event: Event) => {
-      const detail = (event as CustomEvent<{ path?: unknown }>).detail;
-      if (detail && typeof detail.path === 'string' && detail.path.length > 0) {
-        void openBookPath(detail.path);
-      }
-    };
-    window.addEventListener('lume:open-file', onOpenRequest);
-    return () => window.removeEventListener('lume:open-file', onOpenRequest);
-  }, [openBookPath]);
+    if (!pendingOpenPath) return;
+    useLibraryStore.getState().consumePendingOpen();
+    void openBookPath(pendingOpenPath);
+  }, [pendingOpenPath, openBookPath]);
 
   // Apply paginated/scrolled mode changes to the current renderer once it exists.
   useEffect(() => {
@@ -428,6 +445,14 @@ export default function Reader() {
         <span className="mr-1 text-xs font-semibold tracking-[0.2em] text-[var(--app-accent-text)] uppercase">
           Lume
         </span>
+        <button
+          type="button"
+          data-testid="library-button"
+          onClick={() => useLibraryStore.getState().setView('library')}
+          className={secondaryButton}
+        >
+          Library
+        </button>
         <span
           data-testid="book-name"
           title={bookName ?? undefined}
