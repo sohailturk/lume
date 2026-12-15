@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   markdownSnapshot,
   openFixture,
+  storedPreference,
   waitForMarkdownReady,
 } from '../helpers.js';
 
@@ -32,16 +33,6 @@ async function setRange(testId, value) {
     testId,
     value,
   );
-}
-
-async function storedPreference(key) {
-  return browser.execute((k) => {
-    try {
-      return JSON.parse(localStorage.getItem(`lume.preferences.${k}`) ?? 'null');
-    } catch {
-      return null;
-    }
-  }, key);
 }
 
 async function resetPreferences() {

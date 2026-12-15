@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { openFixture, waitForReady, waitForText } from '../helpers.js';
+import { openFixture, storedPreference, waitForReady, waitForText } from '../helpers.js';
 
 const THEME_BACKGROUNDS = {
   light: { app: 'rgb(248, 250, 252)', reader: 'rgb(255, 255, 255)' },
@@ -68,16 +68,6 @@ async function setRange(testId, value) {
   );
 }
 
-async function storedPreference(key) {
-  return browser.execute((k) => {
-    try {
-      return JSON.parse(localStorage.getItem(`lume.preferences.${k}`) ?? 'null');
-    } catch {
-      return null;
-    }
-  }, key);
-}
-
 async function clickTheme(theme) {
   const result = await browser.execute((name) => {
     const root = document.documentElement;
@@ -139,7 +129,6 @@ async function clickTheme(theme) {
             spanConnected: !!currentSpan && currentSpan.isConnected,
             samePre: !!pre && Array.from(doc.querySelectorAll('pre.shiki')).includes(pre),
             shikiCount: doc.querySelectorAll('pre.shiki').length,
-            storedTheme: JSON.parse(localStorage.getItem('lume.preferences.theme') ?? 'null'),
           });
         });
       });
@@ -203,7 +192,7 @@ describe('Stage 2 themes, typography and code blocks', () => {
     assert.equal(dark.samePre, true, 'Shiki did not re-run: highlighted pre is the same DOM node');
     assert.equal(dark.spanConnected, true);
     assert.equal(dark.shikiCount, setup.shikiCount);
-    assert.equal(dark.storedTheme, 'dark', 'theme choice is persisted to localStorage');
+    assert.equal(await storedPreference('theme'), 'dark', 'theme choice is persisted to SQLite');
     assert.notEqual(dark.finalState.spanColor, dark.before.spanColor);
 
     // App chrome text color also changes between light and dark.
@@ -224,7 +213,7 @@ describe('Stage 2 themes, typography and code blocks', () => {
       assert.equal(outcome.finalState.docTheme, theme);
       assert.equal(outcome.sameSpan, true, `${theme}: highlighted span node must not change`);
       assert.equal(outcome.samePre, true, `${theme}: highlighted pre node must not change`);
-      assert.equal(outcome.storedTheme, theme);
+      assert.equal(await storedPreference('theme'), theme, `${theme} persisted to SQLite`);
     }
 
     const lightSpanColor = await browser.execute(() => getComputedStyle(window.__lumeHighlightedSpan).color);
@@ -405,18 +394,23 @@ describe('Stage 2 themes, typography and code blocks', () => {
       { timeout: 10000, timeoutMsg: 'Max reading width did not apply to the renderer' },
     );
 
-    // Persisted through PreferencesStore (localStorage).
+    // Persisted through PreferencesStore (SQLite).
     await browser.waitUntil(
       async () =>
         (await storedPreference('fontFamily')) === 'sans' &&
         (await storedPreference('fontSize')) === 24 &&
         (await storedPreference('lineHeight')) === 2 &&
         (await storedPreference('maxWidth')) === 560,
-      { timeout: 5000, timeoutMsg: 'Typography preferences were not persisted to localStorage' },
+      { timeout: 5000, timeoutMsg: 'Typography preferences were not persisted to SQLite' },
     );
 
-    // Simulated restart: refresh the web app and check restored settings.
+    // Simulated restart: refresh the web app, reopen the book, and check
+    // restored settings from SQLite.
     await browser.refresh();
+    await $('[data-testid="library-view"]').waitForDisplayed({ timeout: 30000 });
+    await openFixture('sample-code.epub');
+    await waitForReady();
+    await waitForText('LUME_CH1_MARKER');
     await $(SETTINGS_TOGGLE).waitForDisplayed({ timeout: 30000 });
     await ensureSettingsOpen();
     await browser.waitUntil(

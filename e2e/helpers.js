@@ -9,7 +9,12 @@ export function fixturePath(name) {
 
 /** Opens a fixture through the debug-only bridge and asserts the bridge accepted it. */
 export async function openFixture(name) {
-  const filePath = fixturePath(name);
+  return openFilePath(fixturePath(name));
+}
+
+/** Opens an absolute path through the debug-only bridge. */
+export async function openFilePath(filePath) {
+  const name = path.basename(filePath);
   const result = await browser.execute((p) => {
     if (!window.__LUME_E2E__) return Promise.resolve({ ok: false, reason: 'bridge missing' });
     return window.__LUME_E2E__.openFileByPath(p).then(
@@ -17,8 +22,32 @@ export async function openFixture(name) {
       (error) => ({ ok: false, reason: String(error) }),
     );
   }, filePath);
-  if (!result.ok) throw new Error(`Failed to open fixture ${name}: ${result.reason}`);
+  if (!result.ok) throw new Error(`Failed to open ${name}: ${result.reason}`);
   return filePath;
+}
+
+/** Reads a preference from SQLite through the Tauri command (JSON-decoded). */
+export async function storedPreference(key) {
+  return browser.execute(async (k) => {
+    if (!window.__TAURI_INTERNALS__) return null;
+    const raw = await window.__TAURI_INTERNALS__.invoke('get_preference', { key: k });
+    return raw == null ? null : JSON.parse(raw);
+  }, key);
+}
+
+/** Invokes a Tauri command from the page. */
+export async function invokeFromPage(command, args) {
+  return browser.execute(
+    async (cmd, cmdArgs) => window.__TAURI_INTERNALS__.invoke(cmd, cmdArgs),
+    command,
+    args,
+  );
+}
+
+/** Clicks the reader's Library button and waits for the library view. */
+export async function goToLibrary() {
+  await $('[data-testid="library-button"]').click();
+  await $('[data-testid="library-view"]').waitForDisplayed({ timeout: 10000 });
 }
 
 /** Snapshot of the reader's DOM state, including the loaded EPUB iframe document. */

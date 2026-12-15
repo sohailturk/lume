@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -10,6 +10,7 @@ const cargoBin = path.join(os.homedir(), '.cargo', 'bin');
 const tauriDriverPath = path.join(cargoBin, 'tauri-driver.exe');
 const edgeDriverPath = path.join(rootDir, '.e2e-tools', 'msedgedriver.exe');
 const appBinaryPath = path.join(rootDir, 'src-tauri', 'target', 'debug', 'lume.exe');
+const e2eDataDir = path.join(rootDir, '.e2e-tools', 'e2e-data');
 
 let tauriDriver;
 let exiting = false;
@@ -68,6 +69,8 @@ export const config = {
         `tauri-driver not found at ${tauriDriverPath}. Run "pnpm e2e:setup" first.`,
       );
     }
+    rmSync(e2eDataDir, { recursive: true, force: true });
+    mkdirSync(e2eDataDir, { recursive: true });
     run('pnpm', ['tauri', 'build', '--debug', '--no-bundle'], rootDir);
   },
 
@@ -76,12 +79,15 @@ export const config = {
     if (!existsSync(edgeDriverPath)) {
       throw new Error(`msedgedriver.exe not found at ${edgeDriverPath}`);
     }
+    // Each spec file gets a fresh, isolated SQLite data directory.
+    rmSync(e2eDataDir, { recursive: true, force: true });
+    mkdirSync(e2eDataDir, { recursive: true });
     tauriDriver = spawn(
       tauriDriverPath,
       ['--native-driver', edgeDriverPath],
       {
         cwd: rootDir,
-        env: envWithCargo(),
+        env: { ...envWithCargo(), LUME_DATA_DIR: e2eDataDir },
         stdio: [null, process.stdout, process.stderr],
       },
     );

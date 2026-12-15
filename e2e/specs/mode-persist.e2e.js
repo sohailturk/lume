@@ -2,17 +2,12 @@ import assert from 'node:assert/strict';
 import {
   openFixture,
   readerSnapshot,
+  storedPreference,
   waitForReady,
   waitForText,
 } from '../helpers.js';
 
-const storedMode = () => browser.execute(() => {
-  try {
-    return JSON.parse(localStorage.getItem('lume.preferences.readingMode') ?? 'null');
-  } catch {
-    return null;
-  }
-});
+const storedMode = () => storedPreference('readingMode');
 
 async function waitForMode(expected) {
   await browser.waitUntil(
@@ -50,7 +45,7 @@ describe('Paginated <-> scrolled mode', () => {
     assert.match(await button.getText(), /Scrolled/);
     await browser.waitUntil(async () => (await storedMode()) === 'scroll', {
       timeout: 5000,
-      timeoutMsg: 'scrolled mode was not persisted to localStorage',
+      timeoutMsg: 'scrolled mode was not persisted to SQLite',
     });
     // Chapter text is still readable in scrolled mode.
     assert.match((await readerSnapshot()).text, /LUME_CH1_MARKER/);
@@ -62,18 +57,22 @@ describe('Paginated <-> scrolled mode', () => {
     assert.match(await button.getText(), /Paginated/);
     await browser.waitUntil(async () => (await storedMode()) === 'paginated', {
       timeout: 5000,
-      timeoutMsg: 'paginated mode was not persisted to localStorage',
+      timeoutMsg: 'paginated mode was not persisted to SQLite',
     });
 
-    // Set scrolled, then restart the web app (the WebView2 profile keeps
-    // localStorage; msedgedriver uses a temp profile per process, so a real
-    // two-process restart is verified separately by
-    // scripts/verify-stage1-persistence.mjs).
+    // Set scrolled, then restart the web app. Preferences live in SQLite in
+    // the e2e data dir, so they survive the reload; a real two-process restart
+    // is verified separately by scripts/verify-stage1-persistence.mjs.
     await button.click();
     await waitForMode('scroll');
     await browser.waitUntil(async () => (await storedMode()) === 'scroll', { timeout: 5000 });
 
     await browser.refresh();
+    await $('[data-testid="library-view"]').waitForDisplayed({ timeout: 30000 });
+    assert.equal(await storedMode(), 'scroll', 'persisted mode survives the restart in SQLite');
+    await openFixture('sample-code.epub');
+    await waitForReady();
+    await waitForText('LUME_CH1_MARKER');
 
     // Fresh app state: the mode is hydrated before any book is opened.
     const restarted = await $('[data-testid="mode-toggle-button"]');
