@@ -107,7 +107,7 @@ async function waitForValue(cdp, label, expression, predicate, timeoutMs = 20000
   let last;
   while (Date.now() < deadline) {
     try {
-      last = await evaluate(cdp, expression);
+      last = await evaluate(cdp, expression, { awaitPromise: true });
       if (predicate(last)) return last;
     } catch (error) {
       last = `error: ${error}`;
@@ -172,7 +172,7 @@ async function launch() {
   await waitForValue(
     cdp,
     'app shell',
-    `document.readyState === 'complete' && !!window.__LUME_E2E__ && !!document.querySelector('[data-testid="settings-toggle-button"]') && document.querySelector('main')?.dataset.preferencesHydrated === 'true'`,
+    `document.readyState === 'complete' && !!window.__LUME_E2E__ && !!document.querySelector('[data-testid="settings-toggle-button"], [data-testid="library-view"]') && document.querySelector('main')?.dataset.preferencesHydrated === 'true'`,
     (value) => value === true,
     30000,
   );
@@ -221,8 +221,9 @@ const EXPORT_HELPERS = `
     check();
   });
   window.__lumeOpenBook = (p) => window.__LUME_E2E__.openFileByPath(p).then(() => 'ok', (error) => 'error: ' + error);
-  window.__lumeStored = (key) => {
-    try { return JSON.parse(localStorage.getItem('lume.preferences.' + key) ?? 'null'); } catch { return null; }
+  window.__lumeStored = async (key) => {
+    const raw = await window.__TAURI_INTERNALS__.invoke('get_preference', { key });
+    return raw == null ? null : JSON.parse(raw);
   };
   window.__lumeChapter = () => {
     const view = document.querySelector('foliate-view');
@@ -232,7 +233,7 @@ const EXPORT_HELPERS = `
   };
 `;
 
-const settingsSnapshotExpr = `(() => {
+const settingsSnapshotExpr = `(async () => {
   const pressed = (id) => document.querySelector('[data-testid="' + id + '"]')?.getAttribute('aria-pressed');
   const val = (id) => document.querySelector('[data-testid="' + id + '"]')?.value;
   return {
@@ -245,11 +246,11 @@ const settingsSnapshotExpr = `(() => {
     lineHeight: val('line-height-slider'),
     maxWidth: val('max-width-slider'),
     stored: {
-      theme: window.__lumeStored('theme'),
-      fontFamily: window.__lumeStored('fontFamily'),
-      fontSize: window.__lumeStored('fontSize'),
-      lineHeight: window.__lumeStored('lineHeight'),
-      maxWidth: window.__lumeStored('maxWidth'),
+      theme: await window.__lumeStored('theme'),
+      fontFamily: await window.__lumeStored('fontFamily'),
+      fontSize: await window.__lumeStored('fontSize'),
+      lineHeight: await window.__lumeStored('lineHeight'),
+      maxWidth: await window.__lumeStored('maxWidth'),
     },
   };
 })()`;
@@ -357,9 +358,9 @@ async function firstRun() {
       20000,
     );
     assert(chapter.hasStyle === true, 'reader stylesheet missing in iframe');
-    await sleep(1000); // allow WebView2 to flush localStorage
+    await sleep(300);
     console.log(
-      'PASS stage2-run1: set dark theme, Inter, 24px, line-height 2, max-width 560px through the UI; chapter and localStorage updated',
+      'PASS stage2-run1: set dark theme, Inter, 24px, line-height 2, max-width 560px through the UI; chapter and SQLite updated',
     );
   } finally {
     await stop(session);
@@ -370,7 +371,12 @@ async function secondRun() {
   const session = await launch();
   try {
     await evaluate(session.cdp, EXPORT_HELPERS);
-    // Restored from disk on a brand-new process, before any book is opened.
+    // Reopen the book on a brand-new process; preferences must come from SQLite.
+    const reopened = await evaluate(session.cdp, `window.__lumeOpenBook(${JSON.stringify(fixture)})`, {
+      awaitPromise: true,
+    });
+    assert(reopened === 'ok', `openFileByPath failed: ${reopened}`);
+    await waitForValue(session.cdp, 'chapter rendered', chapterSnapshotExpr, (value) => value && value.ready, 30000);
     await openSettings(session.cdp);
     const restored = await waitForValue(
       session.cdp,

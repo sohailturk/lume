@@ -113,7 +113,7 @@ async function waitForValue(cdp, label, expression, predicate, timeoutMs = 20000
   let last;
   while (Date.now() < deadline) {
     try {
-      last = await evaluate(cdp, expression);
+      last = await evaluate(cdp, expression, { awaitPromise: true });
       if (predicate(last)) return last;
     } catch (error) {
       last = `error: ${error}`;
@@ -140,7 +140,7 @@ async function launch() {
   await waitForValue(
     cdp,
     'app shell',
-    `document.readyState === 'complete' && !!window.__LUME_E2E__ && !!document.querySelector('[data-testid="mode-toggle-button"]')`,
+    `document.readyState === 'complete' && !!window.__LUME_E2E__ && !!document.querySelector('[data-testid="mode-toggle-button"], [data-testid="library-view"]')`,
     (value) => value === true,
     30000,
   );
@@ -172,7 +172,7 @@ async function stop({ child, cdp }) {
 }
 
 const modeButtonExpr = `document.querySelector('[data-testid="mode-toggle-button"]')?.getAttribute('data-mode')`;
-const storedModeExpr = `(() => { try { return JSON.parse(localStorage.getItem(${JSON.stringify(STORAGE_KEY)}) ?? 'null'); } catch { return null; } })()`;
+const storedModeExpr = `(() => window.__TAURI_INTERNALS__.invoke('get_preference', { key: 'readingMode' }).then((raw) => (raw == null ? null : JSON.parse(raw))))()`;
 
 async function firstRun() {
   const session = await launch();
@@ -213,9 +213,9 @@ async function firstRun() {
       `document.querySelector('foliate-view')?.renderer?.getAttribute('flow')`,
       (value) => value === 'scrolled',
     );
-    await waitForValue(session.cdp, 'scrolled mode in localStorage', storedModeExpr, (value) => value === 'scroll');
-    await sleep(1000); // allow WebView2 to flush localStorage
-    console.log('PASS persistence-run1: toggled UI to scrolled and localStorage stored "scroll"');
+    await waitForValue(session.cdp, 'scrolled mode in SQLite', storedModeExpr, (value) => value === 'scroll');
+    await sleep(300);
+    console.log('PASS persistence-run1: toggled UI to scrolled and SQLite stored "scroll"');
   } finally {
     await stop(session);
   }
@@ -224,16 +224,16 @@ async function firstRun() {
 async function secondRun() {
   const session = await launch();
   try {
-    // Restored from disk on a brand-new process, before any book is opened.
-    await waitForValue(
+    // Stored in SQLite from the previous process; the reader applies it when a
+    // book is opened again after the restart.
+    const stored = await waitForValue(
       session.cdp,
-      'restored scrolled mode after process restart',
-      modeButtonExpr,
+      'scrolled mode persisted in SQLite after process restart',
+      storedModeExpr,
       (value) => value === 'scroll',
       15000,
     );
-    const stored = await evaluate(session.cdp, storedModeExpr);
-    assert(stored === 'scroll', `localStorage after restart = ${JSON.stringify(stored)}`);
+    assert(stored === 'scroll', `SQLite after restart = ${JSON.stringify(stored)}`);
 
     // Opening a book keeps the restored scrolled mode on the renderer.
     const openResult = await evaluate(
@@ -263,7 +263,7 @@ async function secondRun() {
     // Reset to the default paginated mode for later runs/specs.
     await evaluate(session.cdp, `document.querySelector('[data-testid="mode-toggle-button"]').click()`);
     await waitForValue(session.cdp, 'paginated reset', modeButtonExpr, (value) => value === 'paginated');
-    await waitForValue(session.cdp, 'paginated in localStorage', storedModeExpr, (value) => value === 'paginated');
+    await waitForValue(session.cdp, 'paginated in SQLite', storedModeExpr, (value) => value === 'paginated');
     await waitForValue(
       session.cdp,
       'renderer flow=paginated reset',
@@ -271,7 +271,7 @@ async function secondRun() {
       (value) => value === 'paginated',
     );
     await sleep(800);
-    console.log('PASS persistence-reset: toggled back to paginated (flow=paginated, localStorage "paginated")');
+    console.log('PASS persistence-reset: toggled back to paginated (flow=paginated, SQLite "paginated")');
   } finally {
     await stop(session);
   }
