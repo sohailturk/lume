@@ -13,11 +13,22 @@ import {
   MARKDOWN_STYLE_ID,
 } from '../styles/reader-theme';
 import { usePreferencesStore } from '../stores/preferences';
+import type { ReadingProgress } from '../types';
+import {
+  blockIndexForOffset,
+  blockIndexForTextPosition,
+  buildTextQuote,
+  cumulativeBlockOffsets,
+  parseTextQuote,
+} from '../lib/progress';
 
 export interface MarkdownLocation {
   index: number;
   fraction: number;
   tocLabel: string | null;
+  anchor: string | null;
+  offset: number;
+  quote: string | null;
 }
 
 export interface MarkdownSurfaceHandle {
@@ -29,6 +40,33 @@ export interface MarkdownSurfaceHandle {
 interface ReaderSurfaceProps {
   html: string;
   onLocation?: (location: MarkdownLocation) => void;
+  initialProgress?: ReadingProgress | null;
+}
+
+const BLOCK_SELECTOR = 'h1,h2,h3,h4,h5,h6,p,pre,li,blockquote,figure,table';
+const HEADING_SELECTOR = 'h1, h2, h3';
+
+/** Top-level text blocks of the article in document order. */
+function collectBlocks(article: HTMLElement): HTMLElement[] {
+  const all = Array.from(article.querySelectorAll<HTMLElement>(BLOCK_SELECTOR));
+  return all.filter((element) => {
+    let parent = element.parentElement;
+    while (parent && parent !== article) {
+      if (parent.matches(BLOCK_SELECTOR)) return false;
+      parent = parent.parentElement;
+    }
+    return true;
+  });
+}
+
+/** Blocks from a heading up to (not including) the next heading. */
+function sectionBlocksFor(blocks: HTMLElement[], headingIndex: number): HTMLElement[] {
+  const section: HTMLElement[] = [];
+  for (let index = headingIndex; index < blocks.length; index += 1) {
+    if (index > headingIndex && blocks[index].matches(HEADING_SELECTOR)) break;
+    section.push(blocks[index]);
+  }
+  return section;
 }
 
 const resolveAssetUrl = (url: string): string => new URL(url, window.location.href).href;
@@ -61,7 +99,7 @@ function decodeFragment(value: string): string {
  * flip attributes/CSS variables.
  */
 export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProps>(
-  function ReaderSurface({ html, onLocation }, ref) {
+  function ReaderSurface({ html, onLocation, initialProgress }, ref) {
     const hostRef = useRef<HTMLDivElement | null>(null);
     const rootRef = useRef<ShadowRoot | null>(null);
     const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -161,10 +199,14 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
       let active: HTMLElement | null = headings[0] ?? null;
       let fraction = 0;
 
+      const threshold =
+        modeRef.current === 'paginated'
+          ? scrollerRect.left + Math.min(160, scrollerRect.width * 0.3)
+          : scrollerRect.top + 120;
+
       if (modeRef.current === 'paginated') {
         const maxLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
         fraction = maxLeft > 0 ? Math.min(1, Math.max(0, scroller.scrollLeft / maxLeft)) : 0;
-        const threshold = scrollerRect.left + Math.min(160, scrollerRect.width * 0.3);
         for (const heading of headings) {
           if (heading.getBoundingClientRect().left <= threshold) active = heading;
           else break;
@@ -172,7 +214,6 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
       } else {
         const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
         fraction = maxTop > 0 ? Math.min(1, Math.max(0, scroller.scrollTop / maxTop)) : 0;
-        const threshold = scrollerRect.top + 120;
         for (const heading of headings) {
           if (heading.getBoundingClientRect().top <= threshold) active = heading;
           else break;
@@ -181,7 +222,38 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
 
       const index = active ? headings.indexOf(active) : 0;
       const tocLabel = active?.textContent?.trim() ?? null;
-      onLocationRef.current?.({ index: Math.max(0, index), fraction, tocLabel });
+
+      // Markdown position: heading anchor, character offset of the first visible
+      // block in that section, and a text quote around it.
+      const blocks = collectBlocks(article);
+      const activeBlock = active ? blocks.indexOf(active) : -1;
+      const sectionBlocks = activeBlock >= 0 ? sectionBlocksFor(blocks, activeBlock) : blocks;
+      const texts = sectionBlocks.map((block) => block.textContent ?? '');
+      const { starts } = cumulativeBlockOffsets(texts);
+      let visible = 0;
+      for (let position = 0; position < sectionBlocks.length; position += 1) {
+        const rect = sectionBlocks[position].getBoundingClientRect();
+        const reached =
+          modeRef.current === 'paginated' ? rect.right > threshold : rect.bottom > threshold;
+        if (reached) {
+          visible = position;
+          break;
+        }
+        visible = position;
+      }
+      const offset = starts[visible] ?? 0;
+      const sectionText = texts.join('\n');
+      const quote = JSON.stringify(buildTextQuote(sectionText, offset));
+      const anchor = active?.id ? active.id : null;
+
+      onLocationRef.current?.({
+        index: Math.max(0, index),
+        fraction,
+        tocLabel,
+        anchor,
+        offset,
+        quote,
+      });
     }, []);
 
     const scheduleLocationUpdate = useCallback(() => {
@@ -196,16 +268,11 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
       });
     }, [updateLocation]);
 
-    const scrollToHeading = useCallback(
-      (id: string): boolean => {
+    const scrollToElement = useCallback(
+      (target: HTMLElement): boolean => {
         const scroller = scrollerRef.current;
         const article = articleRef.current;
         if (!scroller || !article) return false;
-        const target = Array.from(article.querySelectorAll<HTMLElement>('[id]')).find(
-          (element) => element.id === id,
-        );
-        if (!target) return false;
-
         const scrollerRect = scroller.getBoundingClientRect();
         const targetRect = target.getBoundingClientRect();
         if (modeRef.current === 'paginated') {
@@ -217,8 +284,7 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
           const maxLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
           scroller.scrollLeft = Math.min(maxLeft, page * stride);
         } else {
-          const top =
-            scroller.scrollTop + (targetRect.top - scrollerRect.top) - 24;
+          const top = scroller.scrollTop + (targetRect.top - scrollerRect.top) - 24;
           const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
           scroller.scrollTop = Math.max(0, Math.min(maxTop, top));
         }
@@ -226,6 +292,89 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
         return true;
       },
       [pageStride, updateLocation],
+    );
+
+    const scrollToHeading = useCallback(
+      (id: string): boolean => {
+        const article = articleRef.current;
+        if (!article) return false;
+        const target = Array.from(article.querySelectorAll<HTMLElement>('[id]')).find(
+          (element) => element.id === id,
+        );
+        if (!target) return false;
+        return scrollToElement(target);
+      },
+      [scrollToElement],
+    );
+
+    const scrollToFraction = useCallback(
+      (fraction: number) => {
+        const scroller = scrollerRef.current;
+        if (!scroller) return;
+        const clamped = Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : 0;
+        if (modeRef.current === 'paginated') {
+          const maxLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+          scroller.scrollLeft = clamped * maxLeft;
+        } else {
+          const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+          scroller.scrollTop = clamped * maxTop;
+        }
+        updateLocation();
+      },
+      [updateLocation],
+    );
+
+    // Restore order: heading anchor + offset, then text quote, then scroll percent.
+    const restorePosition = useCallback(
+      (saved: ReadingProgress): boolean => {
+        const article = articleRef.current;
+        if (!article) return false;
+        const blocks = collectBlocks(article);
+        if (blocks.length === 0) return false;
+
+        if (saved.anchor) {
+          const target = Array.from(article.querySelectorAll<HTMLElement>('[id]')).find(
+            (element) => element.id === saved.anchor,
+          );
+          if (target) {
+            const headingIndex = blocks.indexOf(target);
+            if (headingIndex < 0) return scrollToElement(target);
+            const section = sectionBlocksFor(blocks, headingIndex);
+            const texts = section.map((block) => block.textContent ?? '');
+            const { starts, lengths } = cumulativeBlockOffsets(texts);
+            const blockIndex = blockIndexForOffset(starts, lengths, saved.offset ?? 0);
+            return scrollToElement(section[blockIndex] ?? target);
+          }
+        }
+
+        const quote = parseTextQuote(saved.quote);
+        if (quote) {
+          const texts = blocks.map((block) => block.textContent ?? '');
+          const { starts, lengths } = cumulativeBlockOffsets(texts);
+          const fullText = texts.join('\n');
+          let searchFrom = 0;
+          let position = -1;
+          for (;;) {
+            const found = fullText.indexOf(quote.exact, searchFrom);
+            if (found < 0) break;
+            const prefixOk = !quote.prefix || fullText.slice(Math.max(0, found - quote.prefix.length), found) === quote.prefix;
+            if (prefixOk) {
+              position = found;
+              break;
+            }
+            searchFrom = found + 1;
+          }
+          if (position >= 0) {
+            const blockIndex = blockIndexForTextPosition(starts, lengths, position);
+            const block = blocks[blockIndex];
+            if (block) return scrollToElement(block);
+          }
+        }
+
+        scrollToFraction(saved.scrollPercent ?? 0);
+        return false;
+      },
+      [scrollToElement, scrollToFraction],
     );
 
     const nextPage = useCallback(() => {
@@ -330,6 +479,7 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
       }
 
       updateLayout();
+      if (initialProgress) restorePosition(initialProgress);
       updateLocation();
 
       return () => {
@@ -346,7 +496,15 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
         scrollerRef.current = null;
         articleRef.current = null;
       };
-    }, [html, scheduleLocationUpdate, scrollToHeading, updateLayout, updateLocation]);
+    }, [
+      html,
+      initialProgress,
+      restorePosition,
+      scheduleLocationUpdate,
+      scrollToHeading,
+      updateLayout,
+      updateLocation,
+    ]);
 
     // Preferences apply live without rebuilding content or re-running Shiki.
     useLayoutEffect(() => {

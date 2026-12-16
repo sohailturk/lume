@@ -8,8 +8,16 @@ import type {
 import { enhanceCodeBlocks } from '../lib/code-blocks';
 import { HighlightCache } from '../lib/highlight-cache';
 import { pickBookFile } from '../lib/file-picker';
+import { invoke } from '@tauri-apps/api/core';
 import { registerBookInLibrary, type RegisterBookArgs } from '../lib/library-import';
+import type { LibraryBook } from '../lib/library';
+import {
+  createDebouncedProgressSaver,
+  makeProgress,
+  type DebouncedProgressSaver,
+} from '../lib/progress';
 import { useLibraryStore } from '../stores/library';
+import type { ReadingProgress } from '../types';
 import { createMarkdownImageResolver } from '../lib/markdown-images';
 import {
   headingsToToc,
@@ -52,14 +60,25 @@ type RenderableRenderer = FoliateRenderer & { render?: () => void };
 // resolve inside blob: chapter iframes.
 const resolveAssetUrl = (url: string): string => new URL(url, window.location.href).href;
 
-async function saveBookToLibrary(args: RegisterBookArgs): Promise<void> {
+async function saveBookToLibrary(args: RegisterBookArgs): Promise<LibraryBook | null> {
   try {
-    await registerBookInLibrary(args);
+    const book = await registerBookInLibrary(args);
     await useLibraryStore.getState().loadBooks();
+    return book;
   } catch (error) {
     console.warn('Failed to save book in library', error);
     const detail = error instanceof Error ? error.message : String(error);
     useReaderStore.getState().showError('Could not save book to library', detail);
+    return null;
+  }
+}
+
+async function loadProgress(bookId: string): Promise<ReadingProgress | null> {
+  try {
+    return await invoke<ReadingProgress | null>('get_progress', { bookId });
+  } catch (error) {
+    console.warn('Failed to load reading progress', error);
+    return null;
   }
 }
 
@@ -93,12 +112,26 @@ export default function Reader() {
   const [markdownDoc, setMarkdownDoc] = useState<{
     html: string;
     headings: MarkdownHeading[];
+    progress: ReadingProgress | null;
   } | null>(null);
   const viewportRef = useRef<HTMLElement | null>(null);
   const viewHostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<FoliateView | null>(null);
   const bookRef = useRef<FoliateBook | null>(null);
   const markdownRef = useRef<MarkdownSurfaceHandle | null>(null);
+  const bookIdRef = useRef<string | null>(null);
+  // EPUB restore runs after code enhancement so CFIs that point inside a
+  // highlighted code block resolve against the same DOM they were saved from.
+  const pendingRestoreRef = useRef<{
+    cfi: string;
+    percent: number;
+    attemptedIndex: number | null;
+  } | null>(null);
+  const progressSaverRef = useRef<DebouncedProgressSaver<ReadingProgress>>(
+    createDebouncedProgressSaver<ReadingProgress>(async (progress) => {
+      await invoke('save_progress', { progress });
+    }),
+  );
   const cacheRef = useRef<HighlightCache>(new HighlightCache());
   const openTokenRef = useRef(0);
   // foliate-paginator ignores next()/prev()/goTo() while a page turn is still
@@ -187,15 +220,43 @@ export default function Reader() {
     else goPrev();
   }, [goNext, goPrev]);
 
-  const handleMarkdownLocation = useCallback((location: MarkdownLocation) => {
-    useReaderStore.getState().setLocation(location);
-  }, []);
+  const saveProgress = useCallback(
+    (values: {
+      cfi?: string | null;
+      anchor?: string | null;
+      offset?: number | null;
+      quote?: string | null;
+      scrollPercent: number;
+    }) => {
+      const bookId = bookIdRef.current;
+      if (!bookId) return;
+      progressSaverRef.current.schedule(makeProgress({ bookId, ...values }));
+    },
+    [],
+  );
+
+  const handleMarkdownLocation = useCallback(
+    (location: MarkdownLocation) => {
+      useReaderStore.getState().setLocation(location);
+      saveProgress({
+        anchor: location.anchor,
+        offset: location.offset,
+        quote: location.quote,
+        scrollPercent: location.fraction,
+      });
+    },
+    [saveProgress],
+  );
 
   const openBookPath = useCallback(
     async (path: string) => {
       const token = (openTokenRef.current += 1);
       const name = fileNameFromPath(path);
       const format = bookFormatFromPath(path);
+      // Save any pending position for the book that is about to be replaced.
+      await progressSaverRef.current.flush();
+      bookIdRef.current = null;
+      pendingRestoreRef.current = null;
       disposeView();
       markdownRef.current = null;
       setMarkdownDoc(null);
@@ -214,9 +275,20 @@ export default function Reader() {
             resolveImageSrc: createMarkdownImageResolver(path),
           });
           if (token !== openTokenRef.current) return;
-          await saveBookToLibrary({ path, format, markdownSource: source });
+          const savedBook = await saveBookToLibrary({
+            path,
+            format,
+            markdownSource: source,
+          });
           if (token !== openTokenRef.current) return;
-          setMarkdownDoc({ html: rendered.html, headings: rendered.headings });
+          const savedProgress = savedBook ? await loadProgress(savedBook.id) : null;
+          if (token !== openTokenRef.current) return;
+          bookIdRef.current = savedBook?.id ?? null;
+          setMarkdownDoc({
+            html: rendered.html,
+            headings: rendered.headings,
+            progress: savedProgress,
+          });
           useReaderStore.getState().succeedOpen({
             path,
             name,
@@ -233,11 +305,17 @@ export default function Reader() {
           book.destroy?.();
           return;
         }
-        await saveBookToLibrary({ path, format, epubBook: book });
+        const savedBook = await saveBookToLibrary({ path, format, epubBook: book });
         if (token !== openTokenRef.current) {
           book.destroy?.();
           return;
         }
+        const savedProgress = savedBook ? await loadProgress(savedBook.id) : null;
+        if (token !== openTokenRef.current) {
+          book.destroy?.();
+          return;
+        }
+        bookIdRef.current = savedBook?.id ?? null;
 
         const host = viewHostRef.current;
         if (!host) throw new Error('Reader viewport is not available');
@@ -246,6 +324,61 @@ export default function Reader() {
         host.append(view);
         viewRef.current = view;
         bookRef.current = book;
+
+        let initDone = false;
+        const enhancedIndices = new Set<number>();
+
+        // Apply the saved CFI only after View.init() finished and the target
+        // section was enhanced, so the CFI resolves against the same DOM it
+        // was saved from (Shiki replaces <pre> nodes during enhancement).
+        const maybeRestore = async (): Promise<void> => {
+          const pending = pendingRestoreRef.current;
+          if (!pending || !initDone) return;
+          if (token !== openTokenRef.current || viewRef.current !== view) return;
+
+          let resolved: { index: number; anchor?: unknown } | undefined;
+          try {
+            resolved = view.resolveNavigation(pending.cfi);
+          } catch (error) {
+            console.warn('Could not resolve saved CFI', error);
+          }
+
+          if (!resolved || typeof resolved.index !== 'number' || resolved.index < 0) {
+            pendingRestoreRef.current = null;
+            if (pending.percent > 0) await view.goToFraction(pending.percent);
+            return;
+          }
+
+          const contents = view.renderer.getContents?.() ?? [];
+          const currentIndex = contents[0]?.index ?? 0;
+          const currentDoc = contents[0]?.doc ?? null;
+
+          if (resolved.index !== currentIndex || !currentDoc) {
+            if (pending.attemptedIndex === resolved.index) return;
+            pending.attemptedIndex = resolved.index;
+            // Load the saved section first; its load event re-runs this step
+            // once the section is enhanced.
+            await view.goTo(resolved.index);
+            return;
+          }
+
+          if (!enhancedIndices.has(currentIndex)) return;
+          pendingRestoreRef.current = null;
+          try {
+            const anchor = resolved.anchor;
+            const range =
+              typeof anchor === 'function'
+                ? (anchor as (document: Document) => unknown)(currentDoc)
+                : anchor;
+            if (range && typeof (range as Range).getClientRects === 'function') {
+              await view.renderer.scrollToAnchor(range as Range);
+              return;
+            }
+          } catch (error) {
+            console.warn('Could not restore saved CFI', error);
+          }
+          if (pending.percent > 0) await view.goToFraction(pending.percent);
+        };
 
         view.addEventListener('load', (event) => {
           const { doc, index } = event.detail;
@@ -262,7 +395,9 @@ export default function Reader() {
                 // fonts.ready is best-effort
               }
               if (token === openTokenRef.current && viewRef.current === view) {
+                enhancedIndices.add(index);
                 renderRenderer(view);
+                await maybeRestore();
               }
             })
             .catch((error) => console.warn('Failed to enhance code blocks', error));
@@ -274,6 +409,9 @@ export default function Reader() {
             fraction: detail.fraction ?? 0,
             tocLabel: detail.tocItem?.label ?? null,
           });
+          if (detail.cfi) {
+            saveProgress({ cfi: detail.cfi, scrollPercent: detail.fraction ?? 0 });
+          }
         });
         view.addEventListener('external-link', (event) => {
           // Never open external windows from EPUB content.
@@ -290,12 +428,22 @@ export default function Reader() {
         view.renderer.setAttribute('flow', mode === 'scroll' ? 'scrolled' : 'paginated');
         view.renderer.setAttribute('max-inline-size', `${usePreferencesStore.getState().maxWidth}px`);
 
+        // Restore is applied after code enhancement (see maybeRestore).
+        pendingRestoreRef.current = savedProgress?.cfi
+          ? {
+              cfi: savedProgress.cfi,
+              percent: savedProgress.scrollPercent ?? 0,
+              attemptedIndex: null,
+            }
+          : null;
         // foliate-js's View.init() destructures its options argument, so pass {}.
         await view.init({});
         if (token !== openTokenRef.current) {
           disposeView();
           return;
         }
+        initDone = true;
+        await maybeRestore();
 
         useReaderStore.getState().succeedOpen({
           path,
@@ -312,7 +460,7 @@ export default function Reader() {
         useReaderStore.getState().failOpen(formatOpenErrorDetail(name, error));
       }
     },
-    [disposeView, focusViewport, handleKeyDown],
+    [disposeView, focusViewport, handleKeyDown, saveProgress],
   );
 
   const handleOpenClick = useCallback(async () => {
@@ -379,10 +527,12 @@ export default function Reader() {
     void usePreferencesStore.getState().hydrate();
   }, []);
 
-  // Tear down any open foliate view when the reader unmounts.
+  // Tear down any open foliate view when the reader unmounts and save the
+  // pending reading position.
   useEffect(() => {
     return () => {
       openTokenRef.current += 1;
+      void progressSaverRef.current.flush();
       disposeView();
     };
   }, [disposeView]);
@@ -564,6 +714,7 @@ export default function Reader() {
             <ReaderSurface
               ref={markdownRef}
               html={markdownDoc.html}
+              initialProgress={markdownDoc.progress}
               onLocation={handleMarkdownLocation}
             />
           )}
