@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { openFixture, storedPreference, waitForReady, waitForText } from '../helpers.js';
+import {
+  openFixture,
+  resetProgress, storedPreference, waitForReady, waitForText } from '../helpers.js';
 
 const THEME_BACKGROUNDS = {
   light: { app: 'rgb(248, 250, 252)', reader: 'rgb(255, 255, 255)' },
@@ -139,6 +141,7 @@ async function clickTheme(theme) {
 
 describe('Stage 2 themes, typography and code blocks', () => {
   it('switches themes with CSS variables only, updates chrome + book text in under 50 ms, and does not re-run Shiki', async () => {
+    await resetProgress('sample-code.epub');
     await openFixture('sample-code.epub');
     await waitForReady();
     await waitForText('LUME_CH1_MARKER');
@@ -224,6 +227,7 @@ describe('Stage 2 themes, typography and code blocks', () => {
   });
 
   it('highlights known languages, falls back to identical plain monospace for unknown languages, and scrolls long code lines horizontally', async () => {
+    await resetProgress('sample-code.epub');
     await openFixture('sample-code.epub');
     await waitForReady();
     await waitForText('LUME_CH1_MARKER');
@@ -351,6 +355,7 @@ describe('Stage 2 themes, typography and code blocks', () => {
   });
 
   it('changes font family, size, line height and max width live and persists them across a restart', async () => {
+    await resetProgress('sample-code.epub');
     await openFixture('sample-code.epub');
     await waitForReady();
     await waitForText('LUME_CH1_MARKER');
@@ -408,6 +413,7 @@ describe('Stage 2 themes, typography and code blocks', () => {
     // restored settings from SQLite.
     await browser.refresh();
     await $('[data-testid="library-view"]').waitForDisplayed({ timeout: 30000 });
+    await resetProgress('sample-code.epub');
     await openFixture('sample-code.epub');
     await waitForReady();
     await waitForText('LUME_CH1_MARKER');
@@ -423,6 +429,7 @@ describe('Stage 2 themes, typography and code blocks', () => {
       { timeout: 10000, timeoutMsg: 'Persisted settings were not restored in the settings popover after restart' },
     );
 
+    await resetProgress('sample-code.epub');
     await openFixture('sample-code.epub');
     await waitForReady();
     await waitForText('LUME_CH1_MARKER');

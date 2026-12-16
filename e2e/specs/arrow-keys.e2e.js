@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   ensurePaginatedMode,
   openFixture,
+  resetProgress,
   readerSnapshot,
   waitForReady,
   waitForText,
@@ -35,6 +36,7 @@ async function waitForPosition(index, page, timeout = 10000) {
 
 describe('Page navigation', () => {
   it('supports Next/Prev buttons and Left/Right arrow keys on the focused viewport', async () => {
+    await resetProgress('sample-code.epub');
     await openFixture('sample-code.epub');
     await waitForReady();
     await waitForText('LUME_CH1_MARKER');
@@ -78,6 +80,7 @@ describe('Page navigation', () => {
   });
 
   it('ignores arrow keys while an input has focus and does nothing when the viewport is not focused', async () => {
+    await resetProgress('sample-code.epub');
     await openFixture('sample-code.epub');
     await waitForReady();
     await waitForText('LUME_CH1_MARKER');

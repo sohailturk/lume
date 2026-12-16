@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   openFixture,
+  resetProgress,
   readerSnapshot,
   storedPreference,
   waitForReady,
@@ -23,6 +24,7 @@ async function waitForMode(expected) {
 
 describe('Paginated <-> scrolled mode', () => {
   it('toggles the renderer and persists the choice across an app restart', async () => {
+    await resetProgress('sample-code.epub');
     await openFixture('sample-code.epub');
     await waitForReady();
     await waitForText('LUME_CH1_MARKER');
@@ -70,6 +72,7 @@ describe('Paginated <-> scrolled mode', () => {
     await browser.refresh();
     await $('[data-testid="library-view"]').waitForDisplayed({ timeout: 30000 });
     assert.equal(await storedMode(), 'scroll', 'persisted mode survives the restart in SQLite');
+    await resetProgress('sample-code.epub');
     await openFixture('sample-code.epub');
     await waitForReady();
     await waitForText('LUME_CH1_MARKER');
@@ -85,6 +88,7 @@ describe('Paginated <-> scrolled mode', () => {
     assert.equal(await storedMode(), 'scroll');
 
     // Opening a book after the restart keeps scrolled mode.
+    await resetProgress('sample-code.epub');
     await openFixture('sample-code.epub');
     await waitForReady();
     await waitForText('LUME_CH1_MARKER');

@@ -35,6 +35,30 @@ export async function storedPreference(key) {
   }, key);
 }
 
+/** Clears saved reading progress for a fixture so a test starts at the top. */
+export async function resetProgress(fileName) {
+  await browser.execute(async (suffix) => {
+    if (!window.__TAURI_INTERNALS__) return;
+    // Let any debounced progress save from the previous test flush first,
+    // otherwise it would overwrite this reset when the next book opens.
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    const books = await window.__TAURI_INTERNALS__.invoke('list_books', {});
+    const book = books.find((entry) => String(entry.filePath).replace(/\\/g, '/').endsWith('/' + suffix));
+    if (!book) return;
+    await window.__TAURI_INTERNALS__.invoke('save_progress', {
+      progress: {
+        bookId: book.id,
+        cfi: null,
+        anchor: null,
+        offset: null,
+        quote: null,
+        scrollPercent: 0,
+        updatedAt: new Date().toISOString(),
+      },
+    });
+  }, fileName);
+}
+
 /** Invokes a Tauri command from the page. */
 export async function invokeFromPage(command, args) {
   return browser.execute(

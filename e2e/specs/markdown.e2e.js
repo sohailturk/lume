@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   markdownSnapshot,
   openFixture,
+  resetProgress,
   storedPreference,
   waitForMarkdownReady,
 } from '../helpers.js';
@@ -73,6 +74,7 @@ describe('Stage 3 native Markdown support', () => {
   it('opens a Markdown file via the picker-supported path and renders highlighted code + unknown fallback in Shadow DOM', async () => {
     // The native picker filters to .epub/.md (unit-tested in file-picker.test.ts);
     // the debug bridge opens through the exact same openBookPath pipeline.
+    await resetProgress('sample-technical.md');
     await openFixture('sample-technical.md');
     await waitForMarkdownReady();
 
@@ -233,6 +235,7 @@ describe('Stage 3 native Markdown support', () => {
   });
 
   it('lists H1–H3 headings in the TOC and scrolls to clicked headings', async () => {
+    await resetProgress('sample-technical.md');
     await openFixture('sample-technical.md');
     await waitForMarkdownReady();
     await ensureMdMode('scroll');
@@ -336,6 +339,7 @@ describe('Stage 3 native Markdown support', () => {
   });
 
   it('applies theme, font family, size, line height and max width live without re-running Shiki', async () => {
+    await resetProgress('sample-technical.md');
     await openFixture('sample-technical.md');
     await waitForMarkdownReady();
     await ensureMdMode('scroll');
@@ -492,6 +496,7 @@ describe('Stage 3 native Markdown support', () => {
   });
 
   it('renders local relative images through the Tauri asset protocol', async () => {
+    await resetProgress('sample-technical.md');
     await openFixture('sample-technical.md');
     await waitForMarkdownReady();
 
@@ -539,6 +544,7 @@ describe('Stage 3 native Markdown support', () => {
   });
 
   it('supports paginated/scrolled modes, page turning and TOC jumps in Markdown', async () => {
+    await resetProgress('sample-technical.md');
     await openFixture('sample-technical.md');
     await waitForMarkdownReady();
 
