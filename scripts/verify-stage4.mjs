@@ -420,12 +420,16 @@ async function secondRun() {
   }
 }
 
-function inspectAfterSecondRun() {
+function inspectAfterSecondRun(ids) {
   const db = readDb();
   assert(db.books.length === 1 && db.books[0].format === 'epub', `expected only EPUB book left: ${JSON.stringify(db.books)}`);
-  assert(db.progress.length === 0, `expected cascade to clear reading_progress: ${JSON.stringify(db.progress)}`);
+  // Opening the EPUB in run 2 saved its own progress row; the deleted
+  // Markdown book's row must be gone (cascade).
+  const stale = db.progress.filter((row) => row.book_id !== db.books[0].id);
+  assert(stale.length === 0, `expected cascade to clear the Markdown reading_progress: ${JSON.stringify(db.progress)}`);
+  assert(db.progress.every((row) => row.book_id === ids.epubId), 'progress rows belong to the remaining EPUB book');
   assert(db.preferences.theme === '"dark"', 'preferences changed unexpectedly');
-  console.log('PASS stage4-db-after-delete: SQLite shows 1 book, 0 progress rows (cascade), preferences kept');
+  console.log('PASS stage4-db-after-delete: SQLite shows 1 book, Markdown progress removed by cascade, EPUB progress kept, preferences kept');
 }
 
 try {
@@ -434,9 +438,9 @@ try {
   }
   if (!existsSync(epubFixture) || !existsSync(mdFixture)) throw new Error('Fixtures missing');
   await firstRun();
-  inspectAfterFirstRun();
+  const ids = inspectAfterFirstRun();
   await secondRun();
-  inspectAfterSecondRun();
+  inspectAfterSecondRun(ids);
   console.log('Stage 4 verification PASS');
 } catch (error) {
   console.error(`FAIL: ${error.stack ?? error.message}`);
