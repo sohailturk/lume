@@ -13,7 +13,7 @@ import {
   MARKDOWN_STYLE_ID,
 } from '../styles/reader-theme';
 import { usePreferencesStore } from '../stores/preferences';
-import type { ReadingProgress } from '../types';
+import type { Annotation, ReadingProgress } from '../types';
 import {
   blockIndexForOffset,
   blockIndexForTextPosition,
@@ -21,6 +21,16 @@ import {
   cumulativeBlockOffsets,
   parseTextQuote,
 } from '../lib/progress';
+import {
+  buildSelectionQuote,
+  serializeMarkdownAnchor,
+  type SelectionDraft,
+} from '../lib/annotations';
+import {
+  applyMarkdownAnnotations,
+  findAnnotationMarks,
+  textOffsetAtPoint,
+} from '../lib/markdown-highlights';
 
 export interface MarkdownLocation {
   index: number;
@@ -33,6 +43,7 @@ export interface MarkdownLocation {
 
 export interface MarkdownSurfaceHandle {
   scrollToHeading(id: string): boolean;
+  scrollToAnnotation(id: string): boolean;
   nextPage(): void;
   prevPage(): void;
 }
@@ -41,6 +52,61 @@ interface ReaderSurfaceProps {
   html: string;
   onLocation?: (location: MarkdownLocation) => void;
   initialProgress?: ReadingProgress | null;
+  annotations?: Annotation[];
+  onSelection?: (draft: SelectionDraft | null) => void;
+  onAnnotationsResolved?: (resolved: Record<string, boolean>) => void;
+}
+
+/**
+ * Resolves the current selection to a Range inside the surface's Shadow DOM.
+ * Browsers differ in how Selection exposes shadow-tree endpoints, so try
+ * ShadowRoot.getSelection(), the document selection, and composed ranges.
+ */
+function getShadowSelectionRange(root: ShadowRoot, article: HTMLElement): Range | null {
+  const inArticle = (range: Range) =>
+    article.contains(range.startContainer) && article.contains(range.endContainer);
+  const trySelection = (selection: Selection | null): Selection | null => {
+    if (!selection || selection.rangeCount === 0) return null;
+    try {
+      const range = selection.getRangeAt(0);
+      return inArticle(range) ? selection : null;
+    } catch {
+      return null;
+    }
+  };
+  const shadowGetSelection = (root as ShadowRoot & { getSelection?: () => Selection | null })
+    .getSelection;
+  if (typeof shadowGetSelection === 'function') {
+    try {
+      const selection = trySelection(shadowGetSelection.call(root));
+      if (selection) return selection.getRangeAt(0);
+    } catch {
+      // Fall through to document selection.
+    }
+  }
+  const windowSelection = typeof window !== 'undefined' ? window.getSelection() : null;
+  const direct = trySelection(windowSelection);
+  if (direct) return direct.getRangeAt(0);
+  const composed = (
+    windowSelection as
+      | (Selection & { getComposedRanges?: (options: { shadowRoots: ShadowRoot[] }) => StaticRange[] })
+      | null
+  )?.getComposedRanges;
+  if (windowSelection && typeof composed === 'function') {
+    try {
+      const ranges = composed.call(windowSelection, { shadowRoots: [root] });
+      const staticRange = ranges[0];
+      if (staticRange) {
+        const range = article.ownerDocument.createRange();
+        range.setStart(staticRange.startContainer, staticRange.startOffset);
+        range.setEnd(staticRange.endContainer, staticRange.endOffset);
+        if (inArticle(range)) return range;
+      }
+    } catch {
+      // Selection API variant unsupported.
+    }
+  }
+  return null;
 }
 
 const BLOCK_SELECTOR = 'h1,h2,h3,h4,h5,h6,p,pre,li,blockquote,figure,table';
@@ -99,13 +165,65 @@ function decodeFragment(value: string): string {
  * flip attributes/CSS variables.
  */
 export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProps>(
-  function ReaderSurface({ html, onLocation, initialProgress }, ref) {
+  function ReaderSurface(
+    {
+      html,
+      onLocation,
+      initialProgress,
+      annotations,
+      onSelection,
+      onAnnotationsResolved,
+    },
+    ref,
+  ) {
     const hostRef = useRef<HTMLDivElement | null>(null);
     const rootRef = useRef<ShadowRoot | null>(null);
     const scrollerRef = useRef<HTMLDivElement | null>(null);
     const articleRef = useRef<HTMLElement | null>(null);
     const onLocationRef = useRef(onLocation);
+    const onSelectionRef = useRef(onSelection);
+    const onAnnotationsResolvedRef = useRef(onAnnotationsResolved);
+    const annotationsRef = useRef<Annotation[]>(annotations ?? []);
     const rafRef = useRef<number | null>(null);
+
+    annotationsRef.current = annotations ?? [];
+    onSelectionRef.current = onSelection;
+    onAnnotationsResolvedRef.current = onAnnotationsResolved;
+
+    const applyAnnotations = useCallback(() => {
+      const article = articleRef.current;
+      if (!article) return;
+      const resolved = applyMarkdownAnnotations(article, annotationsRef.current);
+      onAnnotationsResolvedRef.current?.(resolved);
+    }, []);
+
+    const captureSelection = useCallback(() => {
+      const root = rootRef.current;
+      const article = articleRef.current;
+      if (!root || !article) return;
+      const range = getShadowSelectionRange(root, article);
+      if (!range || range.collapsed) {
+        onSelectionRef.current?.(null);
+        return;
+      }
+      const text = article.textContent ?? '';
+      const start = textOffsetAtPoint(article, range.startContainer, range.startOffset);
+      const end = textOffsetAtPoint(article, range.endContainer, range.endOffset);
+      const quote = buildSelectionQuote(text, start, end);
+      if (!quote.exact) {
+        onSelectionRef.current?.(null);
+        return;
+      }
+      const rect =
+        range.getBoundingClientRect().width > 0
+          ? range.getBoundingClientRect()
+          : (range.getClientRects()[0] ?? range.getBoundingClientRect());
+      onSelectionRef.current?.({
+        text: quote.exact,
+        anchor: serializeMarkdownAnchor(quote),
+        rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+      });
+    }, []);
 
     const theme = usePreferencesStore((state) => state.theme);
     const fontFamily = usePreferencesStore((state) => state.fontFamily);
@@ -307,6 +425,23 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
       [scrollToElement],
     );
 
+    const scrollToAnnotation = useCallback(
+      (id: string): boolean => {
+        const article = articleRef.current;
+        if (!article) return false;
+        const marks = findAnnotationMarks(article, id);
+        if (marks.length === 0) return false;
+        for (const active of Array.from(
+          article.querySelectorAll<HTMLElement>('[data-annotation-active="true"]'),
+        )) {
+          active.removeAttribute('data-annotation-active');
+        }
+        for (const mark of marks) mark.dataset.annotationActive = 'true';
+        return scrollToElement(marks[0]);
+      },
+      [scrollToElement],
+    );
+
     const scrollToFraction = useCallback(
       (fraction: number) => {
         const scroller = scrollerRef.current;
@@ -410,8 +545,8 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
 
     useImperativeHandle(
       ref,
-      () => ({ scrollToHeading, nextPage, prevPage }),
-      [scrollToHeading, nextPage, prevPage],
+      () => ({ scrollToHeading, scrollToAnnotation, nextPage, prevPage }),
+      [scrollToHeading, scrollToAnnotation, nextPage, prevPage],
     );
 
     // Build the shadow tree once per rendered Markdown document.
@@ -463,6 +598,11 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
       const onScroll = () => scheduleLocationUpdate();
       scroller.addEventListener('scroll', onScroll, { passive: true });
 
+      const onSelectionChange = () => captureSelection();
+      document.addEventListener('selectionchange', onSelectionChange);
+      root.addEventListener('mouseup', onSelectionChange);
+      root.addEventListener('keyup', onSelectionChange);
+
       const onMediaLoad = () => {
         updateLayout();
         scheduleLocationUpdate();
@@ -489,6 +629,9 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
         }
         root.removeEventListener('click', onClick);
         scroller.removeEventListener('scroll', onScroll);
+        document.removeEventListener('selectionchange', onSelectionChange);
+        root.removeEventListener('mouseup', onSelectionChange);
+        root.removeEventListener('keyup', onSelectionChange);
         article.removeEventListener('load', onMediaLoad, true);
         resizeObserver?.disconnect();
         root.replaceChildren();
@@ -499,12 +642,18 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
     }, [
       html,
       initialProgress,
+      captureSelection,
       restorePosition,
       scheduleLocationUpdate,
       scrollToHeading,
       updateLayout,
       updateLocation,
     ]);
+
+    // Re-apply highlights whenever annotations change or a new document is built.
+    useLayoutEffect(() => {
+      applyAnnotations();
+    }, [annotations, html, applyAnnotations]);
 
     // Preferences apply live without rebuilding content or re-running Shiki.
     useLayoutEffect(() => {

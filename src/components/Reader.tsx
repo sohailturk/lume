@@ -5,6 +5,7 @@ import type {
   FoliateRenderer,
   View as FoliateView,
 } from '../vendor/foliate-js/view.js';
+import { Overlayer } from '../vendor/foliate-js/overlayer.js';
 import { enhanceCodeBlocks } from '../lib/code-blocks';
 import { HighlightCache } from '../lib/highlight-cache';
 import { pickBookFile } from '../lib/file-picker';
@@ -16,8 +17,14 @@ import {
   makeProgress,
   type DebouncedProgressSaver,
 } from '../lib/progress';
+import {
+  annotationColorHex,
+  type AnnotationColor,
+  type SelectionDraft,
+} from '../lib/annotations';
+import { useAnnotationsStore } from '../stores/annotations';
 import { useLibraryStore } from '../stores/library';
-import type { ReadingProgress } from '../types';
+import type { Annotation, ReadingProgress } from '../types';
 import { createMarkdownImageResolver } from '../lib/markdown-images';
 import {
   headingsToToc,
@@ -41,6 +48,7 @@ import {
 import { usePreferencesStore } from '../stores/preferences';
 import { useReaderStore } from '../stores/reader';
 import { ErrorToast } from './ErrorToast';
+import { HighlightToolbar } from './HighlightToolbar';
 import { ReaderSettings } from './ReaderSettings';
 import {
   ReaderSurface,
@@ -109,11 +117,17 @@ export default function Reader() {
   const lineHeight = usePreferencesStore((state) => state.lineHeight);
   const maxWidth = usePreferencesStore((state) => state.maxWidth);
 
+  const annotations = useAnnotationsStore((state) => state.annotations);
   const [markdownDoc, setMarkdownDoc] = useState<{
     html: string;
     headings: MarkdownHeading[];
     progress: ReadingProgress | null;
   } | null>(null);
+  const [markdownResolved, setMarkdownResolved] = useState<Record<string, boolean>>({});
+  const [selectionDraft, setSelectionDraftState] = useState<SelectionDraft | null>(null);
+  const selectionDraftRef = useRef<SelectionDraft | null>(null);
+  const selectionHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const renderedEpubAnnotationsRef = useRef<Map<string, Annotation>>(new Map());
   const viewportRef = useRef<HTMLElement | null>(null);
   const viewHostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<FoliateView | null>(null);
@@ -155,6 +169,164 @@ export default function Reader() {
   const focusViewport = useCallback(() => {
     viewportRef.current?.focus({ preventScroll: true });
   }, []);
+
+  const setSelectionDraft = useCallback((draft: SelectionDraft | null) => {
+    selectionDraftRef.current = draft;
+    setSelectionDraftState(draft);
+  }, []);
+
+  const clearSelectionHideTimer = useCallback(() => {
+    if (selectionHideTimerRef.current !== null) {
+      clearTimeout(selectionHideTimerRef.current);
+      selectionHideTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHideSelection = useCallback(() => {
+    clearSelectionHideTimer();
+    selectionHideTimerRef.current = setTimeout(() => {
+      selectionHideTimerRef.current = null;
+      const active = document.activeElement as Element | null;
+      if (
+        active &&
+        typeof active.closest === 'function' &&
+        active.closest('[data-testid="highlight-toolbar"]')
+      ) {
+        return;
+      }
+      setSelectionDraft(null);
+    }, 180);
+  }, [clearSelectionHideTimer, setSelectionDraft]);
+
+  const handleSelection = useCallback(
+    (draft: SelectionDraft | null) => {
+      if (!draft) {
+        scheduleHideSelection();
+        return;
+      }
+      clearSelectionHideTimer();
+      const previous = selectionDraftRef.current;
+      if (previous && previous.anchor === draft.anchor && previous.text === draft.text) return;
+      setSelectionDraft(draft);
+    },
+    [clearSelectionHideTimer, scheduleHideSelection, setSelectionDraft],
+  );
+
+  const captureEpubSelection = useCallback(
+    (doc: Document, index: number) => {
+      const view = viewRef.current;
+      if (!view) return;
+      let selection: Selection | null = null;
+      try {
+        selection = doc.getSelection();
+      } catch {
+        return;
+      }
+      if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+        handleSelection(null);
+        return;
+      }
+      const range = selection.getRangeAt(0);
+      const text = range.toString().trim();
+      if (!text) {
+        handleSelection(null);
+        return;
+      }
+      let cfi = '';
+      try {
+        cfi = view.getCFI(index, range);
+      } catch (error) {
+        console.warn('Could not build CFI for selection', error);
+      }
+      if (!cfi || !cfi.startsWith('epubcfi(')) {
+        handleSelection(null);
+        return;
+      }
+      const frameRect =
+        doc.defaultView?.frameElement?.getBoundingClientRect?.() ??
+        viewHostRef.current?.getBoundingClientRect() ??
+        null;
+      let selectionRect = range.getBoundingClientRect();
+      if (!selectionRect || (selectionRect.width === 0 && selectionRect.height === 0)) {
+        selectionRect = range.getClientRects()[0] ?? selectionRect;
+      }
+      if (!selectionRect) return;
+      const offsetLeft = frameRect?.left ?? 0;
+      const offsetTop = frameRect?.top ?? 0;
+      handleSelection({
+        text,
+        anchor: cfi,
+        rect: {
+          left: selectionRect.left + offsetLeft,
+          top: selectionRect.top + offsetTop,
+          right: selectionRect.right + offsetLeft,
+          bottom: selectionRect.bottom + offsetTop,
+        },
+      });
+    },
+    [handleSelection],
+  );
+
+  const syncEpubAnnotations = useCallback((view: FoliateView, reset = false) => {
+    if (viewRef.current !== view) return;
+    const current = useAnnotationsStore.getState().annotations;
+    const rendered = renderedEpubAnnotationsRef.current;
+    const wanted = new Map(current.map((annotation) => [annotation.id, annotation]));
+    const remove = (annotation: Annotation) => {
+      rendered.delete(annotation.id);
+      void Promise.resolve()
+        .then(() => view.deleteAnnotation({ value: annotation.anchor, id: annotation.id }))
+        .catch((error) => console.warn('Could not remove annotation from overlay', error));
+    };
+    if (reset) {
+      for (const annotation of Array.from(rendered.values())) remove(annotation);
+    } else {
+      for (const annotation of Array.from(rendered.values())) {
+        const next = wanted.get(annotation.id);
+        if (!next || next.anchor !== annotation.anchor || next.color !== annotation.color) {
+          remove(annotation);
+        }
+      }
+    }
+    for (const annotation of current) {
+      if (rendered.has(annotation.id)) continue;
+      rendered.set(annotation.id, annotation);
+      void Promise.resolve()
+        .then(() =>
+          view.addAnnotation({
+            value: annotation.anchor,
+            id: annotation.id,
+            color: annotation.color,
+          }),
+        )
+        .catch((error) => console.warn('Could not draw annotation', error));
+    }
+  }, []);
+
+  const dismissSelection = useCallback(() => {
+    clearSelectionHideTimer();
+    setSelectionDraft(null);
+    if (useReaderStore.getState().format === 'md') {
+      window.getSelection()?.removeAllRanges();
+    } else {
+      viewRef.current?.deselect();
+    }
+  }, [clearSelectionHideTimer, setSelectionDraft]);
+
+  const handleCreateHighlight = useCallback(
+    async (color: AnnotationColor, note: string) => {
+      const draft = selectionDraftRef.current;
+      if (!draft) return;
+      const saved = await useAnnotationsStore.getState().create({
+        anchor: draft.anchor,
+        selectedText: draft.text,
+        note: note.trim(),
+        color,
+      });
+      if (saved) dismissSelection();
+    },
+    [dismissSelection],
+  );
 
   const disposeView = useCallback(() => {
     const view = viewRef.current;
@@ -257,9 +429,14 @@ export default function Reader() {
       await progressSaverRef.current.flush();
       bookIdRef.current = null;
       pendingRestoreRef.current = null;
+      clearSelectionHideTimer();
+      setSelectionDraft(null);
+      renderedEpubAnnotationsRef.current.clear();
       disposeView();
       markdownRef.current = null;
       setMarkdownDoc(null);
+      setMarkdownResolved({});
+      void useAnnotationsStore.getState().loadForBook(null);
       useReaderStore.getState().beginOpen(path, name, format);
       const cache = new HighlightCache();
       cacheRef.current = cache;
@@ -284,6 +461,8 @@ export default function Reader() {
           const savedProgress = savedBook ? await loadProgress(savedBook.id) : null;
           if (token !== openTokenRef.current) return;
           bookIdRef.current = savedBook?.id ?? null;
+          await useAnnotationsStore.getState().loadForBook(savedBook?.id ?? null);
+          if (token !== openTokenRef.current) return;
           setMarkdownDoc({
             html: rendered.html,
             headings: rendered.headings,
@@ -316,6 +495,11 @@ export default function Reader() {
           return;
         }
         bookIdRef.current = savedBook?.id ?? null;
+        await useAnnotationsStore.getState().loadForBook(savedBook?.id ?? null);
+        if (token !== openTokenRef.current) {
+          book.destroy?.();
+          return;
+        }
 
         const host = viewHostRef.current;
         if (!host) throw new Error('Reader viewport is not available');
@@ -324,6 +508,7 @@ export default function Reader() {
         host.append(view);
         viewRef.current = view;
         bookRef.current = book;
+        renderedEpubAnnotationsRef.current.clear();
 
         let initDone = false;
         const enhancedIndices = new Set<number>();
@@ -383,6 +568,10 @@ export default function Reader() {
         view.addEventListener('load', (event) => {
           const { doc, index } = event.detail;
           doc.addEventListener('keydown', handleKeyDown);
+          const onSelection = () => captureEpubSelection(doc, index);
+          doc.addEventListener('selectionchange', onSelection);
+          doc.addEventListener('mouseup', onSelection);
+          doc.addEventListener('keyup', onSelection);
           // Apply theme tokens and the reader stylesheet synchronously so the
           // chapter never flashes unstyled content.
           applyReaderStyle(doc, usePreferencesStore.getState(), resolveAssetUrl);
@@ -397,10 +586,25 @@ export default function Reader() {
               if (token === openTokenRef.current && viewRef.current === view) {
                 enhancedIndices.add(index);
                 renderRenderer(view);
+                // Re-anchor highlights after Shiki replaced code block DOM.
+                syncEpubAnnotations(view, true);
                 await maybeRestore();
               }
             })
             .catch((error) => console.warn('Failed to enhance code blocks', error));
+        });
+        view.addEventListener('draw-annotation', (event) => {
+          const detail = event.detail;
+          const color = annotationColorHex(String(detail.annotation?.color ?? 'yellow'));
+          try {
+            detail.draw(Overlayer.highlight, { color });
+          } catch (error) {
+            console.warn('Failed to draw annotation', error);
+          }
+        });
+        view.addEventListener('create-overlay', () => {
+          if (token !== openTokenRef.current || viewRef.current !== view) return;
+          syncEpubAnnotations(view, true);
         });
         view.addEventListener('relocate', (event) => {
           const detail = event.detail;
@@ -460,7 +664,16 @@ export default function Reader() {
         useReaderStore.getState().failOpen(formatOpenErrorDetail(name, error));
       }
     },
-    [disposeView, focusViewport, handleKeyDown, saveProgress],
+    [
+      clearSelectionHideTimer,
+      captureEpubSelection,
+      disposeView,
+      focusViewport,
+      handleKeyDown,
+      saveProgress,
+      setSelectionDraft,
+      syncEpubAnnotations,
+    ],
   );
 
   const handleOpenClick = useCallback(async () => {
@@ -532,10 +745,18 @@ export default function Reader() {
   useEffect(() => {
     return () => {
       openTokenRef.current += 1;
+      clearSelectionHideTimer();
       void progressSaverRef.current.flush();
       disposeView();
     };
-  }, [disposeView]);
+  }, [clearSelectionHideTimer, disposeView]);
+
+  // Keep EPUB overlays in sync when highlights are created, recolored or deleted.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    syncEpubAnnotations(view);
+  }, [annotations, status, syncEpubAnnotations]);
 
   // Opening a book is requested through the library store (picker, library
   // card click, or the debug/test bridge event).
@@ -690,6 +911,11 @@ export default function Reader() {
         </div>
       </header>
 
+      <div
+        data-testid="annotation-resolution-map"
+        data-resolved={JSON.stringify(markdownResolved)}
+        hidden
+      />
       <div className="relative flex min-h-0 flex-1">
         {tocOpen && ready && (
           <TocDrawer
@@ -715,7 +941,10 @@ export default function Reader() {
               ref={markdownRef}
               html={markdownDoc.html}
               initialProgress={markdownDoc.progress}
+              annotations={annotations}
               onLocation={handleMarkdownLocation}
+              onSelection={handleSelection}
+              onAnnotationsResolved={setMarkdownResolved}
             />
           )}
 
@@ -764,6 +993,14 @@ export default function Reader() {
           )}
         </section>
       </div>
+
+      {selectionDraft && (
+        <HighlightToolbar
+          draft={selectionDraft}
+          onCreate={handleCreateHighlight}
+          onDismiss={dismissSelection}
+        />
+      )}
 
       {errorToast && (
         <ErrorToast

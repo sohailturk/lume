@@ -61,6 +61,26 @@ export interface RendererContents {
   overlayer?: unknown;
 }
 
+export interface FoliateAnnotation {
+  value: string;
+  color?: string;
+  id?: string;
+  [key: string]: unknown;
+}
+
+export interface DrawAnnotationDetail {
+  draw: (func: (rects: DOMRectList, options?: Record<string, unknown>) => SVGElement, options?: Record<string, unknown>) => void;
+  annotation: FoliateAnnotation;
+  doc: Document;
+  range: Range;
+}
+
+export interface ShowAnnotationDetail {
+  value: string;
+  index: number;
+  range: Range;
+}
+
 export interface FoliateRenderer extends HTMLElement {
   getContents(): RendererContents[];
   setStyles(styles: string | [string, string]): void;
@@ -93,6 +113,15 @@ export class View extends HTMLElement {
   resolveNavigation(target: unknown): { index: number; anchor?: unknown } | undefined;
   getSectionFractions(): number[];
   clearSearch(): void;
+  addAnnotation(
+    annotation: FoliateAnnotation,
+    remove?: boolean,
+  ): Promise<{ index: number; label: string } | undefined>;
+  deleteAnnotation(
+    annotation: FoliateAnnotation,
+  ): Promise<{ index: number; label: string } | undefined>;
+  showAnnotation(annotation: FoliateAnnotation): Promise<void>;
+  deselect(): void;
   addEventListener(
     type: 'load',
     listener: (event: CustomEvent<LoadDetail>) => void,
@@ -102,8 +131,16 @@ export class View extends HTMLElement {
     listener: (event: CustomEvent<RelocateDetail>) => void,
   ): void;
   addEventListener(
-    type: 'link' | 'external-link' | 'create-overlay' | 'draw-annotation' | 'show-annotation',
+    type: 'link' | 'external-link' | 'create-overlay',
     listener: (event: CustomEvent<Record<string, unknown>>) => void,
+  ): void;
+  addEventListener(
+    type: 'draw-annotation',
+    listener: (event: CustomEvent<DrawAnnotationDetail>) => void,
+  ): void;
+  addEventListener(
+    type: 'show-annotation',
+    listener: (event: CustomEvent<ShowAnnotationDetail>) => void,
   ): void;
   addEventListener(
     type: string,
