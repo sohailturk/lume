@@ -93,7 +93,7 @@ mod tests {
     fn migration_1_creates_books_progress_and_preferences_tables() {
         let conn = open_in_memory().unwrap();
         assert_eq!(user_version(&conn), migrations::LATEST_VERSION);
-        assert_eq!(user_version(&conn), 1);
+        assert_eq!(user_version(&conn), 2);
         let mut stmt = conn
             .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
             .unwrap();
@@ -102,14 +102,86 @@ mod tests {
             .unwrap()
             .map(|row| row.unwrap())
             .collect();
-        assert_eq!(tables, vec!["books", "preferences", "reading_progress"]);
+        assert_eq!(
+            tables,
+            vec!["annotations", "books", "preferences", "reading_progress"]
+        );
+    }
+
+    #[test]
+    fn migration_2_preserves_existing_books_progress_and_preferences() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        // Simulate a Stage 4 database at schema version 1 with real rows.
+        conn.execute_batch(migrations::MIGRATION_1).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.execute(
+            "INSERT INTO books (id, title, author, file_path, format, cover_path, added_at, last_opened_at)
+             VALUES ('book-1', 'Sample', 'Author', 'C:/books/sample.epub', 'epub', NULL, '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO reading_progress (book_id, cfi, anchor, offset, quote, scroll_percent, updated_at)
+             VALUES ('book-1', 'epubcfi(/6/2!/4/2)', NULL, NULL, NULL, 0.42, '2026-01-02T00:00:00.000Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO preferences (key, value) VALUES ('theme', '\"dark\"')",
+            [],
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        assert_eq!(user_version(&conn), 2);
+        let title: String = conn
+            .query_row("SELECT title FROM books WHERE id = 'book-1'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(title, "Sample");
+        let cfi: String = conn
+            .query_row(
+                "SELECT cfi FROM reading_progress WHERE book_id = 'book-1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(cfi, "epubcfi(/6/2!/4/2)");
+        let theme: String = conn
+            .query_row("SELECT value FROM preferences WHERE key = 'theme'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(theme, "\"dark\"");
+
+        // The new annotations table exists and cascades with its book.
+        conn.execute(
+            "INSERT INTO annotations (id, book_id, anchor, selected_text, note, color, created_at)
+             VALUES ('a-1', 'book-1', 'epubcfi(/6/2!/4/2)', 'Sample text', 'note', 'yellow', '2026-01-03T00:00:00.000Z')",
+            [],
+        )
+        .unwrap();
+        let orphan = conn.execute(
+            "INSERT INTO annotations (id, book_id, anchor, selected_text, note, color, created_at)
+             VALUES ('a-2', 'missing-book', 'cfi', 'text', '', 'yellow', '2026-01-03T00:00:00.000Z')",
+            [],
+        );
+        assert!(orphan.is_err(), "annotations require an existing book row");
+        conn.execute("DELETE FROM books WHERE id = 'book-1'", []).unwrap();
+        let remaining: i64 = conn
+            .query_row("SELECT COUNT(*) FROM annotations", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(remaining, 0, "deleting a book must cascade to annotations");
     }
 
     #[test]
     fn migrate_is_idempotent_and_rejects_newer_versions() {
         let mut conn = open_in_memory().unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(user_version(&conn), 1);
+        assert_eq!(user_version(&conn), 2);
         conn.pragma_update(None, "user_version", 99).unwrap();
         let error = migrate(&mut conn).unwrap_err();
         assert!(error.contains("newer than this app supports"), "{error}");
@@ -154,10 +226,10 @@ mod tests {
         let path = dir.join("lume.db");
         {
             let conn = open(&path).unwrap();
-            assert_eq!(user_version(&conn), 1);
+            assert_eq!(user_version(&conn), 2);
         }
         let conn = open(&path).unwrap();
-        assert_eq!(user_version(&conn), 1);
+        assert_eq!(user_version(&conn), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

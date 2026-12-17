@@ -74,6 +74,10 @@ pub fn run() {
         commands::library::get_progress,
         commands::library::save_progress,
         commands::library::save_cover,
+        commands::annotations::list_annotations,
+        commands::annotations::create_annotation,
+        commands::annotations::update_annotation,
+        commands::annotations::delete_annotation,
         commands::preferences::get_preference,
         commands::preferences::set_preference
     ]);
@@ -89,6 +93,10 @@ pub fn run() {
         commands::library::get_progress,
         commands::library::save_progress,
         commands::library::save_cover,
+        commands::annotations::list_annotations,
+        commands::annotations::create_annotation,
+        commands::annotations::update_annotation,
+        commands::annotations::delete_annotation,
         commands::preferences::get_preference,
         commands::preferences::set_preference
     ]);

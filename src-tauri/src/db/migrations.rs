@@ -29,7 +29,19 @@ CREATE TABLE preferences (
 );
 "#;
 
-pub const MIGRATIONS: &[&str] = &[MIGRATION_1];
+pub const MIGRATION_2: &str = r#"
+CREATE TABLE annotations (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  anchor TEXT NOT NULL,
+  selected_text TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  color TEXT NOT NULL DEFAULT 'yellow',
+  created_at TEXT NOT NULL
+);
+"#;
+
+pub const MIGRATIONS: &[&str] = &[MIGRATION_1, MIGRATION_2];
 
 /// Number of schema versions defined. Equals `PRAGMA user_version` after
 /// `migrate()` completes.
