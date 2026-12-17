@@ -388,3 +388,34 @@ html[data-lume-reader='true'][data-theme='oled'] .shiki span {
 .lume-markdown hr {
   margin: 2em 0;
 }
+
+/* ---------- Markdown highlight range marks (Shadow DOM only) ---------- */
+
+.lume-markdown mark.lume-annotation-mark {
+  color: inherit;
+  border-radius: 2px;
+  background-color: rgba(250, 204, 21, 0.42);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.lume-markdown mark.lume-annotation-mark[data-annotation-color='yellow'] {
+  background-color: rgba(250, 204, 21, 0.42);
+}
+
+.lume-markdown mark.lume-annotation-mark[data-annotation-color='green'] {
+  background-color: rgba(74, 222, 128, 0.42);
+}
+
+.lume-markdown mark.lume-annotation-mark[data-annotation-color='blue'] {
+  background-color: rgba(96, 165, 250, 0.42);
+}
+
+.lume-markdown mark.lume-annotation-mark[data-annotation-color='pink'] {
+  background-color: rgba(244, 114, 182, 0.42);
+}
+
+.lume-markdown mark.lume-annotation-mark[data-annotation-active='true'] {
+  outline: 2px solid var(--reader-link);
+  outline-offset: 1px;
+}
