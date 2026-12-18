@@ -78,6 +78,7 @@ pub fn run() {
         commands::annotations::create_annotation,
         commands::annotations::update_annotation,
         commands::annotations::delete_annotation,
+        commands::export::write_export_file,
         commands::preferences::get_preference,
         commands::preferences::set_preference
     ]);
@@ -97,6 +98,7 @@ pub fn run() {
         commands::annotations::create_annotation,
         commands::annotations::update_annotation,
         commands::annotations::delete_annotation,
+        commands::export::write_export_file,
         commands::preferences::get_preference,
         commands::preferences::set_preference
     ]);
