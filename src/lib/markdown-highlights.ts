@@ -112,6 +112,76 @@ export function applyMarkdownAnnotations(
   return resolved;
 }
 
+export interface MarkdownAnnotationLocation {
+  heading: string | null;
+  groupKey: string;
+  order: number[];
+}
+
+/**
+ * Resolves each annotation's document position and heading for export
+ * grouping. Resolved annotations use their character offset in the article
+ * text; unresolved annotations are ordered after all resolved ones.
+ */
+export function locateMarkdownAnnotations(
+  article: HTMLElement,
+  annotations: Annotation[],
+): Record<string, MarkdownAnnotationLocation> {
+  const text = article.textContent ?? '';
+  const entries = collectTextNodes(article);
+  const headings = Array.from(article.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6'));
+  const locations: Record<string, MarkdownAnnotationLocation> = {};
+
+  annotations.forEach((annotation, annotationIndex) => {
+    const quote = parseMarkdownAnchor(annotation.anchor);
+    const found = locateQuote(text, quote);
+    if (!found) {
+      locations[annotation.id] = {
+        heading: 'Location unavailable',
+        groupKey: 'unavailable',
+        order: [Number.MAX_SAFE_INTEGER, annotationIndex],
+      };
+      return;
+    }
+
+    const entry = entries.find(
+      (candidate) => found.start >= candidate.start && found.start < candidate.end,
+    );
+    let node: Node | null = entry ? entry.node : null;
+    if (!node) {
+      const fallback = entries[entries.length - 1];
+      node = fallback ? fallback.node : article;
+    }
+
+    // Find the nearest heading at or before the annotation's start node.
+    let headingElement: HTMLElement | null = null;
+    let headingIndex = -1;
+    headings.forEach((heading, index) => {
+      let precedes = heading === node || heading.contains(node);
+      if (!precedes) {
+        try {
+          precedes = (heading.compareDocumentPosition(node) & 4) !== 0; // FOLLOWING
+        } catch {
+          precedes = false;
+        }
+      }
+      if (precedes) {
+        headingElement = heading;
+        headingIndex = index;
+      }
+    });
+
+    const heading = (headingElement as HTMLElement | null)?.textContent?.trim() || null;
+    locations[annotation.id] = {
+      heading,
+      groupKey: heading ? `heading-${headingIndex}` : 'preamble',
+      order: [found.start],
+    };
+  });
+
+  return locations;
+}
+
 export function findAnnotationMarks(article: HTMLElement, id: string): HTMLElement[] {
   return Array.from(
     article.querySelectorAll<HTMLElement>(

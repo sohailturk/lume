@@ -21,6 +21,7 @@ export interface ReaderState {
   progress: number;
   errorToast: ErrorToast | null;
   tocOpen: boolean;
+  annotationsOpen: boolean;
   settingsOpen: boolean;
 
   beginOpen: (path: string, name: string, format: BookFormat) => void;
@@ -31,6 +32,8 @@ export interface ReaderState {
   setLocation: (info: { index: number; fraction: number; tocLabel: string | null }) => void;
   setTocOpen: (open: boolean) => void;
   toggleToc: () => void;
+  setAnnotationsOpen: (open: boolean) => void;
+  toggleAnnotations: () => void;
   setSettingsOpen: (open: boolean) => void;
   toggleSettings: () => void;
   reset: () => void;
@@ -47,6 +50,7 @@ const initialState = {
   progress: 0,
   errorToast: null as ErrorToast | null,
   tocOpen: false,
+  annotationsOpen: false,
   settingsOpen: false,
 };
 
@@ -66,6 +70,7 @@ export const useReaderStore = create<ReaderState>((set) => ({
       progress: 0,
       errorToast: null,
       tocOpen: false,
+      annotationsOpen: false,
     }),
   succeedOpen: ({ path, name, toc, format }) =>
     set({
@@ -106,6 +111,8 @@ export const useReaderStore = create<ReaderState>((set) => ({
     }),
   setTocOpen: (open) => set({ tocOpen: open }),
   toggleToc: () => set((state) => ({ tocOpen: !state.tocOpen })),
+  setAnnotationsOpen: (open) => set({ annotationsOpen: open }),
+  toggleAnnotations: () => set((state) => ({ annotationsOpen: !state.annotationsOpen })),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   toggleSettings: () => set((state) => ({ settingsOpen: !state.settingsOpen })),
   reset: () => set({ ...initialState }),

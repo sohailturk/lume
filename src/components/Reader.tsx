@@ -3,6 +3,7 @@ import { makeBook } from '../vendor/foliate-js/view.js';
 import type {
   FoliateBook,
   FoliateRenderer,
+  TocItem,
   View as FoliateView,
 } from '../vendor/foliate-js/view.js';
 import { Overlayer } from '../vendor/foliate-js/overlayer.js';
@@ -11,7 +12,7 @@ import { HighlightCache } from '../lib/highlight-cache';
 import { pickBookFile } from '../lib/file-picker';
 import { invoke } from '@tauri-apps/api/core';
 import { registerBookInLibrary, type RegisterBookArgs } from '../lib/library-import';
-import type { LibraryBook } from '../lib/library';
+import { metaText, type LibraryBook } from '../lib/library';
 import {
   createDebouncedProgressSaver,
   makeProgress,
@@ -19,9 +20,19 @@ import {
 } from '../lib/progress';
 import {
   annotationColorHex,
+  cfiSortKey,
   type AnnotationColor,
   type SelectionDraft,
 } from '../lib/annotations';
+import {
+  buildExportGroups,
+  formatAnnotationsMarkdown,
+  suggestExportFileName,
+  type ExportGroup,
+  type LocatedAnnotation,
+} from '../lib/export';
+import { pickExportPath, writeExportFile } from '../lib/export-file';
+import { AnnotationsDrawer } from './AnnotationsDrawer';
 import { useAnnotationsStore } from '../stores/annotations';
 import { useLibraryStore } from '../stores/library';
 import type { Annotation, ReadingProgress } from '../types';
@@ -106,6 +117,8 @@ export default function Reader() {
   const tocLabel = useReaderStore((state) => state.tocLabel);
   const progress = useReaderStore((state) => state.progress);
   const tocOpen = useReaderStore((state) => state.tocOpen);
+  const annotationsOpen = useReaderStore((state) => state.annotationsOpen);
+  const format = useReaderStore((state) => state.format);
   const settingsOpen = useReaderStore((state) => state.settingsOpen);
   const errorToast = useReaderStore((state) => state.errorToast);
   const pendingOpenPath = useLibraryStore((state) => state.pendingOpenPath);
@@ -125,6 +138,10 @@ export default function Reader() {
   } | null>(null);
   const [markdownResolved, setMarkdownResolved] = useState<Record<string, boolean>>({});
   const [selectionDraft, setSelectionDraftState] = useState<SelectionDraft | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const exportingRef = useRef(false);
+  const exportStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const selectionDraftRef = useRef<SelectionDraft | null>(null);
   const selectionHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const renderedEpubAnnotationsRef = useRef<Map<string, Annotation>>(new Map());
@@ -328,6 +345,193 @@ export default function Reader() {
     [dismissSelection],
   );
 
+  const handleUpdateAnnotation = useCallback(
+    async (id: string, changes: { note?: string; color?: string }) =>
+      useAnnotationsStore.getState().update(id, changes),
+    [],
+  );
+
+  const handleDeleteAnnotation = useCallback(
+    async (id: string) => useAnnotationsStore.getState().remove(id),
+    [],
+  );
+
+  const handleJumpAnnotation = useCallback(
+    (annotation: Annotation) => {
+      if (useReaderStore.getState().format === 'md') {
+        const jumped = markdownRef.current?.scrollToAnnotation(annotation.id) ?? false;
+        if (!jumped) {
+          useReaderStore
+            .getState()
+            .showError(
+              'Could not jump to highlight',
+              'The highlighted location is unavailable in this document.',
+            );
+          return;
+        }
+        focusViewport();
+        return;
+      }
+      const view = viewRef.current;
+      if (!view) return;
+      void queueNavigation(view, async (target) => {
+        const resolved = target.resolveNavigation(annotation.anchor);
+        if (!resolved || typeof resolved.index !== 'number' || resolved.index < 0) {
+          throw new Error('The highlighted location is unavailable in this book.');
+        }
+        await target.showAnnotation({ value: annotation.anchor, id: annotation.id });
+      })
+        .then(() => focusViewport())
+        .catch((error) => {
+          useReaderStore
+            .getState()
+            .showError(
+              'Could not jump to highlight',
+              error instanceof Error ? error.message : String(error),
+            );
+        });
+    },
+    [focusViewport, queueNavigation],
+  );
+
+  const isAnnotationUnavailable = useCallback(
+    (annotation: Annotation) => {
+      if (format === 'md') return markdownResolved[annotation.id] === false;
+      const view = viewRef.current;
+      if (!view) return false;
+      try {
+        const resolved = view.resolveNavigation(annotation.anchor);
+        return !resolved || typeof resolved.index !== 'number' || resolved.index < 0;
+      } catch {
+        return true;
+      }
+    },
+    [format, markdownResolved],
+  );
+
+  const handleExportAnnotations = useCallback(async () => {
+    if (exportingRef.current) return;
+    const current = useAnnotationsStore.getState().annotations;
+    const bookId = useAnnotationsStore.getState().bookId ?? bookIdRef.current;
+    if (!bookId || current.length === 0) return;
+    const libraryBook = useLibraryStore.getState().books.find((book) => book.id === bookId);
+    const currentFormat = useReaderStore.getState().format;
+    let title = libraryBook?.title?.trim() ?? '';
+    let author = libraryBook?.author?.trim() ?? '';
+    if (!title) {
+      const metadata = (bookRef.current?.metadata ?? {}) as Record<string, unknown>;
+      title =
+        metaText(metadata.title) ||
+        useReaderStore.getState().bookName ||
+        'Book';
+    }
+    if (!author) {
+      const metadata = (bookRef.current?.metadata ?? {}) as Record<string, unknown>;
+      author = metaText(metadata.author);
+    }
+
+    let groups: ExportGroup[];
+    if (currentFormat === 'md') {
+      const locations = markdownRef.current?.getAnnotationLocations() ?? {};
+      const items: LocatedAnnotation[] = current.map((annotation, index) => {
+        const location = locations[annotation.id];
+        return {
+          annotation,
+          heading: location?.heading ?? title,
+          groupKey: location?.groupKey ?? `annotation-${annotation.id}`,
+          order: location?.order ?? [Number.MAX_SAFE_INTEGER, index],
+        };
+      });
+      groups = buildExportGroups(items);
+    } else {
+      const view = viewRef.current;
+      const epubBook = view?.book ?? bookRef.current;
+      const tocByIndex = new Map<number, string>();
+      const visitToc = (items: TocItem[] | undefined) => {
+        for (const item of items ?? []) {
+          if (item.href && epubBook?.resolveHref) {
+            try {
+              const resolved = epubBook.resolveHref(item.href);
+              if (
+                resolved &&
+                typeof resolved.index === 'number' &&
+                resolved.index >= 0 &&
+                !tocByIndex.has(resolved.index)
+              ) {
+                tocByIndex.set(
+                  resolved.index,
+                  item.label?.trim() || `Chapter ${resolved.index + 1}`,
+                );
+              }
+            } catch {
+              // Ignore TOC hrefs that cannot be resolved.
+            }
+          }
+          if (item.subitems) visitToc(item.subitems);
+        }
+      };
+      visitToc(epubBook?.toc);
+      const items: LocatedAnnotation[] = current.map((annotation, index) => {
+        let spineIndex: number | null = null;
+        try {
+          const resolved =
+            view?.resolveNavigation(annotation.anchor) ??
+            epubBook?.resolveCFI?.(annotation.anchor);
+          if (
+            resolved &&
+            typeof resolved.index === 'number' &&
+            resolved.index >= 0
+          ) {
+            spineIndex = resolved.index;
+          }
+        } catch {
+          // Fall through to the unavailable group.
+        }
+        const steps = cfiSortKey(annotation.anchor);
+        if (spineIndex === null) {
+          return {
+            annotation,
+            heading: 'Location unavailable',
+            groupKey: 'unavailable',
+            order: [Number.MAX_SAFE_INTEGER, index],
+          };
+        }
+        return {
+          annotation,
+          heading: tocByIndex.get(spineIndex) ?? `Chapter ${spineIndex + 1}`,
+          groupKey: `spine-${spineIndex}`,
+          order: [spineIndex, ...steps],
+        };
+      });
+      groups = buildExportGroups(items);
+    }
+
+    const markdown = formatAnnotationsMarkdown({ title, author, groups });
+    exportingRef.current = true;
+    setExporting(true);
+    try {
+      const path = await pickExportPath(suggestExportFileName(title));
+      if (!path) return;
+      await writeExportFile(path, markdown);
+      setExportStatus(`Exported to ${fileNameFromPath(path)}`);
+      if (exportStatusTimerRef.current !== null) clearTimeout(exportStatusTimerRef.current);
+      exportStatusTimerRef.current = setTimeout(() => {
+        exportStatusTimerRef.current = null;
+        setExportStatus(null);
+      }, 4000);
+    } catch (error) {
+      useReaderStore
+        .getState()
+        .showError(
+          'Could not export highlights',
+          error instanceof Error ? error.message : String(error),
+        );
+    } finally {
+      exportingRef.current = false;
+      setExporting(false);
+    }
+  }, []);
+
   const disposeView = useCallback(() => {
     const view = viewRef.current;
     viewRef.current = null;
@@ -431,6 +635,11 @@ export default function Reader() {
       pendingRestoreRef.current = null;
       clearSelectionHideTimer();
       setSelectionDraft(null);
+      if (exportStatusTimerRef.current !== null) {
+        clearTimeout(exportStatusTimerRef.current);
+        exportStatusTimerRef.current = null;
+      }
+      setExportStatus(null);
       renderedEpubAnnotationsRef.current.clear();
       disposeView();
       markdownRef.current = null;
@@ -692,6 +901,10 @@ export default function Reader() {
     useReaderStore.getState().toggleToc();
   }, []);
 
+  const handleToggleAnnotations = useCallback(() => {
+    useReaderStore.getState().toggleAnnotations();
+  }, []);
+
   const handleTocSelect = useCallback(
     (href: string) => {
       useReaderStore.getState().setTocOpen(false);
@@ -746,6 +959,10 @@ export default function Reader() {
     return () => {
       openTokenRef.current += 1;
       clearSelectionHideTimer();
+      if (exportStatusTimerRef.current !== null) {
+        clearTimeout(exportStatusTimerRef.current);
+        exportStatusTimerRef.current = null;
+      }
       void progressSaverRef.current.flush();
       disposeView();
     };
@@ -843,6 +1060,17 @@ export default function Reader() {
         >
           Contents
         </button>
+        <button
+          type="button"
+          data-testid="annotations-toggle-button"
+          aria-expanded={annotationsOpen}
+          aria-controls="annotations-drawer"
+          disabled={!ready}
+          onClick={handleToggleAnnotations}
+          className={secondaryButton}
+        >
+          Annotations{annotations.length > 0 ? ` (${annotations.length})` : ''}
+        </button>
 
         <span className="mx-1 h-5 w-px bg-[var(--app-border)]" aria-hidden="true" />
 
@@ -880,9 +1108,35 @@ export default function Reader() {
         </button>
 
         <div className="ml-auto flex items-center gap-3">
+          {exportStatus && (
+            <span
+              data-testid="export-status"
+              role="status"
+              className="max-w-[220px] truncate text-xs text-[var(--app-muted)]"
+              title={exportStatus}
+            >
+              {exportStatus}
+            </span>
+          )}
           <span data-testid="reader-progress" className="text-xs text-[var(--app-muted)]">
             {Math.round(progress * 100)}%
           </span>
+          <button
+            type="button"
+            data-testid="export-annotations-button"
+            disabled={!ready || annotations.length === 0 || exporting}
+            title={
+              annotations.length === 0
+                ? 'Add a highlight with a note to export'
+                : 'Export highlights and notes to Markdown'
+            }
+            onClick={() => {
+              void handleExportAnnotations();
+            }}
+            className={secondaryButton}
+          >
+            {exporting ? 'Exporting…' : 'Export'}
+          </button>
           <div className="relative">
             <button
               type="button"
@@ -992,6 +1246,17 @@ export default function Reader() {
             </div>
           )}
         </section>
+
+        {annotationsOpen && ready && (
+          <AnnotationsDrawer
+            annotations={annotations}
+            isUnavailable={isAnnotationUnavailable}
+            onUpdate={handleUpdateAnnotation}
+            onDelete={handleDeleteAnnotation}
+            onJump={handleJumpAnnotation}
+            onClose={() => useReaderStore.getState().setAnnotationsOpen(false)}
+          />
+        )}
       </div>
 
       {selectionDraft && (

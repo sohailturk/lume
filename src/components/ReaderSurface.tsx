@@ -29,7 +29,9 @@ import {
 import {
   applyMarkdownAnnotations,
   findAnnotationMarks,
+  locateMarkdownAnnotations,
   textOffsetAtPoint,
+  type MarkdownAnnotationLocation,
 } from '../lib/markdown-highlights';
 
 export interface MarkdownLocation {
@@ -44,6 +46,7 @@ export interface MarkdownLocation {
 export interface MarkdownSurfaceHandle {
   scrollToHeading(id: string): boolean;
   scrollToAnnotation(id: string): boolean;
+  getAnnotationLocations(): Record<string, MarkdownAnnotationLocation>;
   nextPage(): void;
   prevPage(): void;
 }
@@ -442,6 +445,15 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
       [scrollToElement],
     );
 
+    const getAnnotationLocations = useCallback((): Record<
+      string,
+      MarkdownAnnotationLocation
+    > => {
+      const article = articleRef.current;
+      if (!article) return {};
+      return locateMarkdownAnnotations(article, annotationsRef.current);
+    }, []);
+
     const scrollToFraction = useCallback(
       (fraction: number) => {
         const scroller = scrollerRef.current;
@@ -545,8 +557,8 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
 
     useImperativeHandle(
       ref,
-      () => ({ scrollToHeading, scrollToAnnotation, nextPage, prevPage }),
-      [scrollToHeading, scrollToAnnotation, nextPage, prevPage],
+      () => ({ scrollToHeading, scrollToAnnotation, getAnnotationLocations, nextPage, prevPage }),
+      [scrollToHeading, scrollToAnnotation, getAnnotationLocations, nextPage, prevPage],
     );
 
     // Build the shadow tree once per rendered Markdown document.
