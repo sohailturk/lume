@@ -333,7 +333,7 @@ async function firstRun() {
 
 function inspectAfterFirstRun() {
   const db = readDb();
-  assert(db.userVersion === 1, `user_version should be 1, got ${db.userVersion}`);
+  assert(db.userVersion === 2, `user_version should be 2 after Migration 2, got ${db.userVersion}`);
   assert(db.books.length === 2, `expected 2 books, got ${db.books.length}`);
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   for (const book of db.books) {
@@ -352,7 +352,7 @@ function inspectAfterFirstRun() {
   assert(db.preferences.lineHeight === '2', 'lineHeight preference wrong');
   assert(db.preferences.maxWidth === '560', 'maxWidth preference wrong');
   assert(db.preferences['migration.localStorage.done'] === 'true', 'migration marker missing in DB');
-  console.log('PASS stage4-db-inspection: SQLite file has user_version=1, 2 books with UUID v4 ids, and migrated preferences');
+  console.log('PASS stage4-db-inspection: SQLite file has user_version=2, 2 books with UUID v4 ids, and migrated preferences');
   return { epubId: epub.id, mdId: md.id };
 }
 
