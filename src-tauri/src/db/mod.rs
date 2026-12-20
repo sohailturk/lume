@@ -93,9 +93,14 @@ mod tests {
     fn migration_1_creates_books_progress_and_preferences_tables() {
         let conn = open_in_memory().unwrap();
         assert_eq!(user_version(&conn), migrations::LATEST_VERSION);
-        assert_eq!(user_version(&conn), 2);
+        assert_eq!(user_version(&conn), 3);
         let mut stmt = conn
-            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .prepare(
+                "SELECT name FROM sqlite_master
+                 WHERE type = 'table'
+                   AND name IN ('annotations', 'books', 'preferences', 'reading_progress')
+                 ORDER BY name",
+            )
             .unwrap();
         let tables: Vec<String> = stmt
             .query_map([], |row| row.get(0))
@@ -106,6 +111,15 @@ mod tests {
             tables,
             vec!["annotations", "books", "preferences", "reading_progress"]
         );
+        let mut fts_stmt = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('books_fts', 'annotations_fts') ORDER BY name")
+            .unwrap();
+        let fts_tables: Vec<String> = fts_stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect();
+        assert_eq!(fts_tables, vec!["annotations_fts", "books_fts"]);
     }
 
     #[test]
@@ -135,7 +149,7 @@ mod tests {
 
         migrate(&mut conn).unwrap();
 
-        assert_eq!(user_version(&conn), 2);
+        assert_eq!(user_version(&conn), 3);
         let title: String = conn
             .query_row("SELECT title FROM books WHERE id = 'book-1'", [], |row| {
                 row.get(0)
@@ -178,10 +192,60 @@ mod tests {
     }
 
     #[test]
+    fn migration_3_backfills_fts_for_existing_books_and_annotations() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        // Simulate a Stage 5 database at schema version 2 with existing data.
+        conn.execute_batch(migrations::MIGRATION_1).unwrap();
+        conn.execute_batch(migrations::MIGRATION_2).unwrap();
+        conn.pragma_update(None, "user_version", 2).unwrap();
+        conn.execute(
+            "INSERT INTO books (id, title, author, file_path, format, cover_path, added_at, last_opened_at)
+             VALUES ('book-1', 'Porter Fixtures', 'Ada Author', 'C:/books/porter.epub', 'epub', NULL, '2026-01-01T00:00:00.000Z', NULL)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO annotations (id, book_id, anchor, selected_text, note, color, created_at)
+             VALUES ('ann-1', 'book-1', 'epubcfi(/6/2!/4/2)', 'Highlighted phrase', 'searchable annotation note', 'blue', '2026-01-02T00:00:00.000Z')",
+            [],
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        assert_eq!(user_version(&conn), 3);
+        let book_hits: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM books_fts WHERE books_fts MATCH ?1",
+                ["\"porter\"*"],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(book_hits, 1, "existing books are indexed after Migration 3");
+        let annotation_hits: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM annotations_fts WHERE annotations_fts MATCH ?1",
+                ["\"searchable\"*"],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(annotation_hits, 1, "existing annotations are indexed after Migration 3");
+        let stored_id: String = conn
+            .query_row(
+                "SELECT annotation_id FROM annotations_fts WHERE annotations_fts MATCH ?1",
+                ["\"searchable\"*"],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored_id, "ann-1");
+    }
+
+    #[test]
     fn migrate_is_idempotent_and_rejects_newer_versions() {
         let mut conn = open_in_memory().unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(user_version(&conn), 2);
+        assert_eq!(user_version(&conn), 3);
         conn.pragma_update(None, "user_version", 99).unwrap();
         let error = migrate(&mut conn).unwrap_err();
         assert!(error.contains("newer than this app supports"), "{error}");
@@ -226,10 +290,10 @@ mod tests {
         let path = dir.join("lume.db");
         {
             let conn = open(&path).unwrap();
-            assert_eq!(user_version(&conn), 2);
+            assert_eq!(user_version(&conn), 3);
         }
         let conn = open(&path).unwrap();
-        assert_eq!(user_version(&conn), 2);
+        assert_eq!(user_version(&conn), 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

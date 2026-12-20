@@ -41,7 +41,20 @@ CREATE TABLE annotations (
 );
 "#;
 
-pub const MIGRATIONS: &[&str] = &[MIGRATION_1, MIGRATION_2];
+pub const MIGRATION_3: &str = r#"
+CREATE VIRTUAL TABLE books_fts USING fts5(
+  title, author, book_id UNINDEXED, tokenize = 'porter'
+);
+CREATE VIRTUAL TABLE annotations_fts USING fts5(
+  selected_text, note, annotation_id UNINDEXED, book_id UNINDEXED, tokenize = 'porter'
+);
+INSERT INTO books_fts (title, author, book_id)
+  SELECT title, author, id FROM books;
+INSERT INTO annotations_fts (selected_text, note, annotation_id, book_id)
+  SELECT selected_text, note, id, book_id FROM annotations;
+"#;
+
+pub const MIGRATIONS: &[&str] = &[MIGRATION_1, MIGRATION_2, MIGRATION_3];
 
 /// Number of schema versions defined. Equals `PRAGMA user_version` after
 /// `migrate()` completes.

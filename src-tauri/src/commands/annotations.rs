@@ -79,7 +79,10 @@ pub(crate) fn create_annotation_with(
     annotation: &AnnotationInput,
 ) -> Result<AnnotationRecord, String> {
     validate_annotation(annotation)?;
-    conn.execute(
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| format!("Cannot start annotation transaction: {error}"))?;
+    tx.execute(
         "INSERT INTO annotations (id, book_id, anchor, selected_text, note, color, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
@@ -93,6 +96,9 @@ pub(crate) fn create_annotation_with(
         ],
     )
     .map_err(|error| format!("Cannot create annotation: {error}"))?;
+    crate::commands::search::reindex_annotation_fts(&tx, &annotation.id)?;
+    tx.commit()
+        .map_err(|error| format!("Cannot commit annotation create: {error}"))?;
     Ok(annotation.clone())
 }
 
@@ -103,7 +109,10 @@ pub(crate) fn update_annotation_with(
     color: &str,
 ) -> Result<AnnotationRecord, String> {
     validate_color(color)?;
-    let changed = conn
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| format!("Cannot start annotation transaction: {error}"))?;
+    let changed = tx
         .execute(
             "UPDATE annotations SET note = ?2, color = ?3 WHERE id = ?1",
             params![id, note, color],
@@ -112,32 +121,43 @@ pub(crate) fn update_annotation_with(
     if changed == 0 {
         return Err(format!("Annotation not found: {id}"));
     }
-    conn.query_row(
-        "SELECT id, book_id, anchor, selected_text, note, color, created_at
-         FROM annotations WHERE id = ?1",
-        params![id],
-        |row| {
-            Ok(AnnotationRecord {
-                id: row.get(0)?,
-                book_id: row.get(1)?,
-                anchor: row.get(2)?,
-                selected_text: row.get(3)?,
-                note: row.get(4)?,
-                color: row.get(5)?,
-                created_at: row.get(6)?,
-            })
-        },
-    )
-    .map_err(|error| format!("Cannot read annotation after update: {error}"))
+    crate::commands::search::reindex_annotation_fts(&tx, id)?;
+    let record = tx
+        .query_row(
+            "SELECT id, book_id, anchor, selected_text, note, color, created_at
+             FROM annotations WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok(AnnotationRecord {
+                    id: row.get(0)?,
+                    book_id: row.get(1)?,
+                    anchor: row.get(2)?,
+                    selected_text: row.get(3)?,
+                    note: row.get(4)?,
+                    color: row.get(5)?,
+                    created_at: row.get(6)?,
+                })
+            },
+        )
+        .map_err(|error| format!("Cannot read annotation after update: {error}"))?;
+    tx.commit()
+        .map_err(|error| format!("Cannot commit annotation update: {error}"))?;
+    Ok(record)
 }
 
 pub(crate) fn delete_annotation_with(conn: &Connection, id: &str) -> Result<(), String> {
-    let changed = conn
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| format!("Cannot start annotation transaction: {error}"))?;
+    let changed = tx
         .execute("DELETE FROM annotations WHERE id = ?1", params![id])
         .map_err(|error| format!("Cannot delete annotation: {error}"))?;
     if changed == 0 {
         return Err(format!("Annotation not found: {id}"));
     }
+    crate::commands::search::delete_annotation_fts(&tx, id)?;
+    tx.commit()
+        .map_err(|error| format!("Cannot commit annotation delete: {error}"))?;
     Ok(())
 }
 

@@ -43,7 +43,7 @@ pub struct ProgressRecord {
     pub updated_at: String,
 }
 
-fn row_to_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRecord> {
+pub(crate) fn row_to_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRecord> {
     let file_path: String = row.get(3)?;
     let exists = Path::new(&file_path).is_file();
     Ok(BookRecord {
@@ -59,7 +59,7 @@ fn row_to_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRecord> {
     })
 }
 
-const BOOK_COLUMNS: &str =
+pub(crate) const BOOK_COLUMNS: &str =
     "id, title, author, file_path, format, cover_path, added_at, last_opened_at";
 
 pub(crate) fn list_books_with(conn: &Connection) -> Result<Vec<BookRecord>, String> {
@@ -89,7 +89,10 @@ pub(crate) fn import_book_with(conn: &Connection, book: &BookInput) -> Result<Bo
     if book.format != "epub" && book.format != "md" {
         return Err(format!("Unsupported book format: {}", book.format));
     }
-    let existing: Option<String> = conn
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| format!("Cannot start book transaction: {error}"))?;
+    let existing: Option<String> = tx
         .query_row(
             "SELECT id FROM books WHERE file_path = ?1",
             params![book.file_path],
@@ -100,7 +103,7 @@ pub(crate) fn import_book_with(conn: &Connection, book: &BookInput) -> Result<Bo
 
     let id = match existing {
         Some(existing_id) => {
-            conn.execute(
+            tx.execute(
                 "UPDATE books SET title = ?2, author = ?3, format = ?4, cover_path = ?5 WHERE id = ?1",
                 params![
                     existing_id,
@@ -114,7 +117,7 @@ pub(crate) fn import_book_with(conn: &Connection, book: &BookInput) -> Result<Bo
             existing_id
         }
         None => {
-            conn.execute(
+            tx.execute(
                 "INSERT INTO books (id, title, author, file_path, format, cover_path, added_at, last_opened_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
@@ -132,19 +135,28 @@ pub(crate) fn import_book_with(conn: &Connection, book: &BookInput) -> Result<Bo
             book.id.clone()
         }
     };
+    crate::commands::search::reindex_book_fts(&tx, &id)?;
+    tx.commit()
+        .map_err(|error| format!("Cannot commit book import: {error}"))?;
     get_book_with(conn, &id)?.ok_or_else(|| "Book disappeared after import".to_string())
 }
 
 pub(crate) fn delete_book_with(conn: &Connection, id: &str) -> Result<Option<String>, String> {
-    let cover_path: Option<String> = conn
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| format!("Cannot start book delete transaction: {error}"))?;
+    let cover_path: Option<String> = tx
         .query_row("SELECT cover_path FROM books WHERE id = ?1", params![id], |row| {
             row.get(0)
         })
         .optional()
         .map_err(|error| format!("Cannot read book: {error}"))?
         .flatten();
-    conn.execute("DELETE FROM books WHERE id = ?1", params![id])
+    tx.execute("DELETE FROM books WHERE id = ?1", params![id])
         .map_err(|error| format!("Cannot delete book: {error}"))?;
+    crate::commands::search::delete_book_fts(&tx, id)?;
+    tx.commit()
+        .map_err(|error| format!("Cannot commit book delete: {error}"))?;
     Ok(cover_path)
 }
 
