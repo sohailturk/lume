@@ -33,6 +33,10 @@ import {
 } from '../lib/export';
 import { pickExportPath, writeExportFile } from '../lib/export-file';
 import { AnnotationsDrawer } from './AnnotationsDrawer';
+import { SearchPanel } from './SearchPanel';
+import { searchEpubBook } from '../lib/epub-search';
+import { handleShortcutKeyEvent } from '../lib/shortcut-handler';
+import type { InBookSearchResult } from '../lib/search';
 import { useAnnotationsStore } from '../stores/annotations';
 import { useLibraryStore } from '../stores/library';
 import type { Annotation, ReadingProgress } from '../types';
@@ -120,8 +124,11 @@ export default function Reader() {
   const annotationsOpen = useReaderStore((state) => state.annotationsOpen);
   const format = useReaderStore((state) => state.format);
   const settingsOpen = useReaderStore((state) => state.settingsOpen);
+  const searchOpen = useReaderStore((state) => state.searchOpen);
+  const searchFocusNonce = useReaderStore((state) => state.searchFocusNonce);
   const errorToast = useReaderStore((state) => state.errorToast);
   const pendingOpenPath = useLibraryStore((state) => state.pendingOpenPath);
+  const pendingAnnotationId = useLibraryStore((state) => state.pendingAnnotationId);
   const hydrated = usePreferencesStore((state) => state.hydrated);
   const readingMode = usePreferencesStore((state) => state.readingMode);
   const theme = usePreferencesStore((state) => state.theme);
@@ -131,6 +138,7 @@ export default function Reader() {
   const maxWidth = usePreferencesStore((state) => state.maxWidth);
 
   const annotations = useAnnotationsStore((state) => state.annotations);
+  const ready = status === 'ready';
   const [markdownDoc, setMarkdownDoc] = useState<{
     html: string;
     headings: MarkdownHeading[];
@@ -140,6 +148,15 @@ export default function Reader() {
   const [selectionDraft, setSelectionDraftState] = useState<SelectionDraft | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<InBookSearchResult[]>([]);
+  const [searchSearching, setSearchSearching] = useState(false);
+  const [searchScanned, setSearchScanned] = useState(0);
+  const [searchTotal, setSearchTotal] = useState(0);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [activeSearchId, setActiveSearchId] = useState<string | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchRequestRef = useRef(0);
   const exportingRef = useRef(false);
   const exportStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const selectionDraftRef = useRef<SelectionDraft | null>(null);
@@ -165,6 +182,9 @@ export default function Reader() {
   );
   const cacheRef = useRef<HighlightCache>(new HighlightCache());
   const openTokenRef = useRef(0);
+  // Set only after the current openBookPath attempt succeeds; avoids treating a
+  // stale 'ready' status from a previous book as ready for pending jumps.
+  const bookReadyRef = useRef(false);
   // foliate-paginator ignores next()/prev()/goTo() while a page turn is still
   // finishing (#locked). Serialize navigation requests so rapid key presses,
   // button clicks and TOC jumps are never dropped.
@@ -387,6 +407,49 @@ export default function Reader() {
             .getState()
             .showError(
               'Could not jump to highlight',
+              error instanceof Error ? error.message : String(error),
+            );
+        });
+    },
+    [focusViewport, queueNavigation],
+  );
+
+  const handleSearchSelect = useCallback(
+    (result: InBookSearchResult) => {
+      setActiveSearchId(result.id);
+      if (useReaderStore.getState().format === 'md') {
+        if (typeof result.start !== 'number' || typeof result.end !== 'number') return;
+        const jumped = markdownRef.current?.scrollToTextMatch(result.start, result.end) ?? false;
+        if (!jumped) {
+          useReaderStore
+            .getState()
+            .showError('Could not jump to search result', 'The match is no longer in the document.');
+          return;
+        }
+        focusViewport();
+        return;
+      }
+      const view = viewRef.current;
+      const cfi = result.cfi;
+      if (!view || !cfi) {
+        useReaderStore
+          .getState()
+          .showError('Could not jump to search result', 'The book is not ready.');
+        return;
+      }
+      void queueNavigation(view, async (target) => {
+        const resolved = target.resolveNavigation(cfi);
+        if (!resolved || typeof resolved.index !== 'number' || resolved.index < 0) {
+          throw new Error('The search result location is unavailable in this book.');
+        }
+        await target.goTo(cfi);
+      })
+        .then(() => focusViewport())
+        .catch((error) => {
+          useReaderStore
+            .getState()
+            .showError(
+              'Could not jump to search result',
               error instanceof Error ? error.message : String(error),
             );
         });
@@ -627,6 +690,7 @@ export default function Reader() {
   const openBookPath = useCallback(
     async (path: string) => {
       const token = (openTokenRef.current += 1);
+      bookReadyRef.current = false;
       const name = fileNameFromPath(path);
       const format = bookFormatFromPath(path);
       // Save any pending position for the book that is about to be replaced.
@@ -640,6 +704,16 @@ export default function Reader() {
         exportStatusTimerRef.current = null;
       }
       setExportStatus(null);
+      searchAbortRef.current?.abort();
+      searchAbortRef.current = null;
+      searchRequestRef.current += 1;
+      setSearchQuery('');
+      setSearchResults([]);
+      setSearchSearching(false);
+      setSearchScanned(0);
+      setSearchTotal(0);
+      setSearchError(null);
+      setActiveSearchId(null);
       renderedEpubAnnotationsRef.current.clear();
       disposeView();
       markdownRef.current = null;
@@ -677,6 +751,7 @@ export default function Reader() {
             headings: rendered.headings,
             progress: savedProgress,
           });
+          bookReadyRef.current = true;
           useReaderStore.getState().succeedOpen({
             path,
             name,
@@ -776,7 +851,11 @@ export default function Reader() {
 
         view.addEventListener('load', (event) => {
           const { doc, index } = event.detail;
-          doc.addEventListener('keydown', handleKeyDown);
+          const onDocumentKeyDown = (keyEvent: KeyboardEvent) => {
+            handleKeyDown(keyEvent);
+            handleShortcutKeyEvent(keyEvent);
+          };
+          doc.addEventListener('keydown', onDocumentKeyDown);
           const onSelection = () => captureEpubSelection(doc, index);
           doc.addEventListener('selectionchange', onSelection);
           doc.addEventListener('mouseup', onSelection);
@@ -858,6 +937,7 @@ export default function Reader() {
         initDone = true;
         await maybeRestore();
 
+        bookReadyRef.current = true;
         useReaderStore.getState().succeedOpen({
           path,
           name,
@@ -958,6 +1038,7 @@ export default function Reader() {
   useEffect(() => {
     return () => {
       openTokenRef.current += 1;
+      bookReadyRef.current = false;
       clearSelectionHideTimer();
       if (exportStatusTimerRef.current !== null) {
         clearTimeout(exportStatusTimerRef.current);
@@ -982,6 +1063,118 @@ export default function Reader() {
     useLibraryStore.getState().consumePendingOpen();
     void openBookPath(pendingOpenPath);
   }, [pendingOpenPath, openBookPath]);
+
+  // Jump to an annotation selected from Library search once the requested book
+  // has actually opened (not merely when a stale 'ready' status is carried over
+  // from a previously mounted reader).
+  useEffect(() => {
+    if (!pendingAnnotationId || pendingOpenPath || status !== 'ready') return;
+    if (!bookReadyRef.current) return;
+    const annotation = useAnnotationsStore
+      .getState()
+      .annotations.find((entry) => entry.id === pendingAnnotationId);
+    if (!annotation) return;
+    const surfaceReady =
+      useReaderStore.getState().format === 'md'
+        ? markdownRef.current !== null
+        : viewRef.current !== null;
+    if (!surfaceReady) return;
+    useLibraryStore.getState().consumePendingAnnotation();
+    handleJumpAnnotation(annotation);
+  }, [pendingAnnotationId, pendingOpenPath, status, annotations, handleJumpAnnotation]);
+
+  // In-book search: debounced, cancellable, incremental per EPUB section.
+  useEffect(() => {
+    if (!searchOpen) {
+      searchAbortRef.current?.abort();
+      searchAbortRef.current = null;
+      setSearchSearching(false);
+      return;
+    }
+    const trimmed = searchQuery.trim();
+    if (!ready || !trimmed) {
+      searchAbortRef.current?.abort();
+      searchAbortRef.current = null;
+      searchRequestRef.current += 1;
+      setSearchResults([]);
+      setSearchSearching(false);
+      setSearchScanned(0);
+      setSearchTotal(0);
+      setSearchError(null);
+      return;
+    }
+
+    const requestId = (searchRequestRef.current += 1);
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    setSearchSearching(true);
+    setSearchError(null);
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const run = async () => {
+      try {
+        if (useReaderStore.getState().format === 'md') {
+          const matches = markdownRef.current?.searchText(trimmed) ?? [];
+          if (requestId !== searchRequestRef.current || controller.signal.aborted) return;
+          setSearchResults(
+            matches.map((match, index) => ({
+              id: `md-${match.start}-${match.end}-${index}`,
+              label: 'Markdown',
+              pre: match.excerpt.pre,
+              match: match.excerpt.match,
+              post: match.excerpt.post,
+              start: match.start,
+              end: match.end,
+            })),
+          );
+          setSearchScanned(1);
+          setSearchTotal(1);
+          setSearchSearching(false);
+          return;
+        }
+        const view = viewRef.current;
+        const book = view?.book ?? bookRef.current;
+        if (!view || !book) {
+          throw new Error('No book is open for search.');
+        }
+        await searchEpubBook({
+          view,
+          book,
+          query: trimmed,
+          signal: controller.signal,
+          onProgress: ({ results, scanned, total }) => {
+            if (requestId !== searchRequestRef.current || controller.signal.aborted) return;
+            setSearchResults(results);
+            setSearchScanned(scanned);
+            setSearchTotal(total);
+          },
+        });
+        if (requestId !== searchRequestRef.current || controller.signal.aborted) return;
+        setSearchSearching(false);
+      } catch (error) {
+        if (requestId !== searchRequestRef.current || controller.signal.aborted) return;
+        const detail = error instanceof Error ? error.message : String(error);
+        setSearchError(detail || 'Search failed');
+        setSearchResults([]);
+        setSearchSearching(false);
+        useReaderStore
+          .getState()
+          .showError('Search failed', detail || 'Search failed');
+      }
+    };
+
+    timer = setTimeout(() => {
+      timer = null;
+      void run();
+    }, 120);
+
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      controller.abort();
+      if (searchAbortRef.current === controller) searchAbortRef.current = null;
+    };
+  }, [searchOpen, searchQuery, ready, format]);
 
   // Apply paginated/scrolled mode changes to the current renderer once it exists.
   useEffect(() => {
@@ -1020,7 +1213,6 @@ export default function Reader() {
     }
   }, [fontFamily, fontSize, lineHeight, maxWidth, status]);
 
-  const ready = status === 'ready';
   const modeLabel = readingMode === 'paginated' ? 'Paginated' : 'Scrolled';
 
   return (
@@ -1070,6 +1262,18 @@ export default function Reader() {
           className={secondaryButton}
         >
           Annotations{annotations.length > 0 ? ` (${annotations.length})` : ''}
+        </button>
+
+        <button
+          type="button"
+          data-testid="search-toggle-button"
+          aria-expanded={searchOpen}
+          aria-controls="search-panel"
+          disabled={!ready}
+          onClick={() => useReaderStore.getState().toggleSearch()}
+          className={secondaryButton}
+        >
+          Search
         </button>
 
         <span className="mx-1 h-5 w-px bg-[var(--app-border)]" aria-hidden="true" />
@@ -1246,6 +1450,25 @@ export default function Reader() {
             </div>
           )}
         </section>
+
+        {searchOpen && ready && (
+          <SearchPanel
+            query={searchQuery}
+            onQueryChange={(query) => {
+              setSearchQuery(query);
+              setActiveSearchId(null);
+            }}
+            results={searchResults}
+            searching={searchSearching}
+            scanned={searchScanned}
+            total={searchTotal}
+            error={searchError}
+            activeId={activeSearchId}
+            focusNonce={searchFocusNonce}
+            onSelect={handleSearchSelect}
+            onClose={() => useReaderStore.getState().setSearchOpen(false)}
+          />
+        )}
 
         {annotationsOpen && ready && (
           <AnnotationsDrawer

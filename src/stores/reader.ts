@@ -23,6 +23,8 @@ export interface ReaderState {
   tocOpen: boolean;
   annotationsOpen: boolean;
   settingsOpen: boolean;
+  searchOpen: boolean;
+  searchFocusNonce: number;
 
   beginOpen: (path: string, name: string, format: BookFormat) => void;
   succeedOpen: (args: { path: string; name: string; toc: TocItem[]; format: BookFormat }) => void;
@@ -36,6 +38,9 @@ export interface ReaderState {
   toggleAnnotations: () => void;
   setSettingsOpen: (open: boolean) => void;
   toggleSettings: () => void;
+  setSearchOpen: (open: boolean) => void;
+  openSearch: () => void;
+  toggleSearch: () => void;
   reset: () => void;
 }
 
@@ -52,6 +57,8 @@ const initialState = {
   tocOpen: false,
   annotationsOpen: false,
   settingsOpen: false,
+  searchOpen: false,
+  searchFocusNonce: 0,
 };
 
 let toastCounter = 0;
@@ -71,6 +78,8 @@ export const useReaderStore = create<ReaderState>((set) => ({
       errorToast: null,
       tocOpen: false,
       annotationsOpen: false,
+      settingsOpen: false,
+      searchOpen: false,
     }),
   succeedOpen: ({ path, name, toc, format }) =>
     set({
@@ -115,5 +124,22 @@ export const useReaderStore = create<ReaderState>((set) => ({
   toggleAnnotations: () => set((state) => ({ annotationsOpen: !state.annotationsOpen })),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   toggleSettings: () => set((state) => ({ settingsOpen: !state.settingsOpen })),
+  setSearchOpen: (open) =>
+    set((state) => ({
+      searchOpen: open,
+      searchFocusNonce: open ? state.searchFocusNonce + 1 : state.searchFocusNonce,
+    })),
+  openSearch: () =>
+    set((state) => ({
+      searchOpen: true,
+      searchFocusNonce: state.searchFocusNonce + 1,
+    })),
+  toggleSearch: () =>
+    set((state) => ({
+      searchOpen: !state.searchOpen,
+      searchFocusNonce: !state.searchOpen
+        ? state.searchFocusNonce + 1
+        : state.searchFocusNonce,
+    })),
   reset: () => set({ ...initialState }),
 }));

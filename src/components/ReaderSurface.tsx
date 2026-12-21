@@ -28,11 +28,13 @@ import {
 } from '../lib/annotations';
 import {
   applyMarkdownAnnotations,
+  collectTextNodes,
   findAnnotationMarks,
   locateMarkdownAnnotations,
   textOffsetAtPoint,
   type MarkdownAnnotationLocation,
 } from '../lib/markdown-highlights';
+import { findTextMatches, type TextSearchMatch } from '../lib/search';
 
 export interface MarkdownLocation {
   index: number;
@@ -47,6 +49,8 @@ export interface MarkdownSurfaceHandle {
   scrollToHeading(id: string): boolean;
   scrollToAnnotation(id: string): boolean;
   getAnnotationLocations(): Record<string, MarkdownAnnotationLocation>;
+  searchText(query: string): TextSearchMatch[];
+  scrollToTextMatch(start: number, end: number): boolean;
   nextPage(): void;
   prevPage(): void;
 }
@@ -415,6 +419,71 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
       [pageStride, updateLocation],
     );
 
+    const scrollTextRange = useCallback(
+      (range: Range): boolean => {
+        const scroller = scrollerRef.current;
+        const article = articleRef.current;
+        if (!scroller || !article) return false;
+        let rect = range.getBoundingClientRect();
+        if (!rect || (rect.width === 0 && rect.height === 0)) {
+          rect = range.getClientRects()[0] ?? rect;
+        }
+        if (!rect || (rect.width === 0 && rect.height === 0)) {
+          const node = range.startContainer;
+          const element =
+            node.nodeType === 1
+              ? (node as Element)
+              : node.parentElement;
+          const block = element?.closest?.(BLOCK_SELECTOR) as HTMLElement | null;
+          if (block) return scrollToElement(block);
+          return false;
+        }
+        const scrollerRect = scroller.getBoundingClientRect();
+        if (modeRef.current === 'paginated') {
+          const stride = pageStride();
+          const sidePadding = Number.parseFloat(scroller.style.paddingLeft) || 24;
+          const contentOffset =
+            scroller.scrollLeft + (rect.left - scrollerRect.left) - sidePadding;
+          const page = Math.max(0, Math.floor(contentOffset / stride));
+          const maxLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+          scroller.scrollLeft = Math.min(maxLeft, page * stride);
+        } else {
+          const top = scroller.scrollTop + (rect.top - scrollerRect.top) - 24;
+          const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+          scroller.scrollTop = Math.max(0, Math.min(maxTop, top));
+        }
+        updateLocation();
+        return true;
+      },
+      [pageStride, scrollToElement, updateLocation],
+    );
+
+    const searchText = useCallback((query: string): TextSearchMatch[] => {
+      const article = articleRef.current;
+      if (!article) return [];
+      return findTextMatches(article.textContent ?? '', query, { limit: 100 });
+    }, []);
+
+    const scrollToTextMatch = useCallback(
+      (start: number, end: number): boolean => {
+        const article = articleRef.current;
+        if (!article || end <= start) return false;
+        const entries = collectTextNodes(article);
+        const startEntry = entries.find(
+          (entry) => start >= entry.start && start < entry.end,
+        );
+        const endEntry =
+          entries.find((entry) => end > entry.start && end <= entry.end) ??
+          entries[entries.length - 1];
+        if (!startEntry || !endEntry) return false;
+        const range = article.ownerDocument.createRange();
+        range.setStart(startEntry.node, start - startEntry.start);
+        range.setEnd(endEntry.node, end - endEntry.start);
+        return scrollTextRange(range);
+      },
+      [scrollTextRange],
+    );
+
     const scrollToHeading = useCallback(
       (id: string): boolean => {
         const article = articleRef.current;
@@ -557,8 +626,24 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
 
     useImperativeHandle(
       ref,
-      () => ({ scrollToHeading, scrollToAnnotation, getAnnotationLocations, nextPage, prevPage }),
-      [scrollToHeading, scrollToAnnotation, getAnnotationLocations, nextPage, prevPage],
+      () => ({
+        scrollToHeading,
+        scrollToAnnotation,
+        getAnnotationLocations,
+        searchText,
+        scrollToTextMatch,
+        nextPage,
+        prevPage,
+      }),
+      [
+        scrollToHeading,
+        scrollToAnnotation,
+        getAnnotationLocations,
+        searchText,
+        scrollToTextMatch,
+        nextPage,
+        prevPage,
+      ],
     );
 
     // Build the shadow tree once per rendered Markdown document.
