@@ -1,6 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import type { LibraryBook } from '../lib/library';
+import { hasSearchResults } from '../lib/library-search';
 import { useLibraryStore } from '../stores/library';
 import { usePreferencesStore } from '../stores/preferences';
 
@@ -118,10 +119,24 @@ export default function Library() {
   const progressByBookId = useLibraryStore((state) => state.progressByBookId);
   const theme = usePreferencesStore((state) => state.theme);
   const hydrated = usePreferencesStore((state) => state.hydrated);
+  const searchQuery = useLibraryStore((state) => state.searchQuery);
+  const searchResults = useLibraryStore((state) => state.searchResults);
+  const searching = useLibraryStore((state) => state.searching);
+  const searchError = useLibraryStore((state) => state.searchError);
+  const focusSearchNonce = useLibraryStore((state) => state.focusSearchNonce);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     void useLibraryStore.getState().loadBooks();
   }, []);
+
+  useEffect(() => {
+    if (focusSearchNonce === 0) return;
+    const input = searchInputRef.current;
+    if (!input) return;
+    input.focus();
+    input.select();
+  }, [focusSearchNonce]);
 
   const handleAdd = () => {
     void useLibraryStore
@@ -131,6 +146,9 @@ export default function Library() {
         console.warn('Failed to open file picker', pickerError);
       });
   };
+
+  const trimmedQuery = searchQuery.trim();
+  const showSearchResults = trimmedQuery.length > 0;
 
   return (
     <main
@@ -144,11 +162,36 @@ export default function Library() {
           Lume
         </span>
         <h1 className="text-2xl font-bold tracking-tight text-[var(--app-fg)]">Your Library</h1>
+        <div className="relative ml-auto flex items-center gap-2">
+          <input
+            ref={searchInputRef}
+            type="search"
+            data-testid="library-search-input"
+            aria-label="Search library"
+            placeholder="Search books, authors, annotations"
+            value={searchQuery}
+            onChange={(event) => {
+              void useLibraryStore.getState().runSearch(event.target.value);
+            }}
+            className="w-64 rounded-md border border-[color:var(--app-border)] bg-[var(--app-bg)] px-2.5 py-1.5 text-sm text-[var(--app-fg)] placeholder:text-[var(--app-muted)] focus:border-[color:var(--app-accent)] focus:outline-none sm:w-80"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              data-testid="library-search-clear"
+              aria-label="Clear library search"
+              onClick={() => useLibraryStore.getState().clearSearch()}
+              className={`${secondaryButton} px-2 py-1`}
+            >
+              Clear
+            </button>
+          )}
+        </div>
         <button
           type="button"
           data-testid="library-add-button"
           onClick={handleAdd}
-          className={`${primaryButton} ml-auto`}
+          className={primaryButton}
         >
           Add Book
         </button>
@@ -165,7 +208,118 @@ export default function Library() {
           </p>
         )}
 
-        {loaded && books.length === 0 && (
+        {showSearchResults && (
+          <div data-testid="library-search-results" className="space-y-6">
+            {searchError && (
+              <p
+                role="alert"
+                data-testid="library-search-error"
+                className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800"
+              >
+                {searchError}
+              </p>
+            )}
+            <p
+              data-testid="library-search-status"
+              role="status"
+              className="text-xs text-[var(--app-muted)]"
+            >
+              {searching
+                ? 'Searching…'
+                : hasSearchResults(searchResults)
+                  ? `${searchResults.books.length} book${searchResults.books.length === 1 ? '' : 's'}, ${searchResults.annotations.length} annotation${searchResults.annotations.length === 1 ? '' : 's'} for “${trimmedQuery}”`
+                  : !searchError
+                    ? `No matches for “${trimmedQuery}”`
+                    : ''}
+            </p>
+
+            {searchResults.books.length > 0 && (
+              <section data-testid="library-search-books-group">
+                <h2 className="mb-2 text-xs font-semibold tracking-[0.15em] text-[var(--app-accent-text)] uppercase">
+                  Books ({searchResults.books.length})
+                </h2>
+                <ul data-testid="library-search-books" className="grid gap-2">
+                  {searchResults.books.map((book) => (
+                    <li key={book.id}>
+                      <button
+                        type="button"
+                        data-testid="library-search-book"
+                        data-book-id={book.id}
+                        onClick={() => useLibraryStore.getState().openSearchBook(book)}
+                        className="flex w-full items-center justify-between gap-3 rounded-lg border border-[color:var(--app-border)] bg-[var(--app-panel)] px-3 py-2 text-left transition-colors hover:bg-[var(--app-control)]"
+                      >
+                        <span className="min-w-0">
+                          <span
+                            data-testid="library-search-book-title"
+                            className="block truncate text-sm font-semibold text-[var(--app-fg)]"
+                          >
+                            {book.title}
+                          </span>
+                          <span
+                            data-testid="library-search-book-author"
+                            className="block truncate text-xs text-[var(--app-muted)]"
+                          >
+                            {book.author || 'Unknown author'}
+                          </span>
+                        </span>
+                        <span className="rounded bg-[var(--app-control)] px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[var(--app-muted)]">
+                          {book.format === 'epub' ? 'EPUB' : 'MD'}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {searchResults.annotations.length > 0 && (
+              <section data-testid="library-search-annotations-group">
+                <h2 className="mb-2 text-xs font-semibold tracking-[0.15em] text-[var(--app-accent-text)] uppercase">
+                  Annotations ({searchResults.annotations.length})
+                </h2>
+                <ul data-testid="library-search-annotations" className="grid gap-2">
+                  {searchResults.annotations.map((annotation) => (
+                    <li key={annotation.id}>
+                      <button
+                        type="button"
+                        data-testid="library-search-annotation"
+                        data-annotation-id={annotation.id}
+                        data-book-id={annotation.bookId}
+                        onClick={() =>
+                          useLibraryStore.getState().openAnnotationResult(annotation)
+                        }
+                        className="w-full rounded-lg border border-[color:var(--app-border)] bg-[var(--app-panel)] px-3 py-2 text-left transition-colors hover:bg-[var(--app-control)]"
+                      >
+                        <span
+                          data-testid="library-search-annotation-book"
+                          className="block truncate text-[11px] font-semibold tracking-wide text-[var(--app-muted)] uppercase"
+                        >
+                          {annotation.bookTitle}
+                        </span>
+                        <span
+                          data-testid="library-search-annotation-text"
+                          className="mt-0.5 block truncate text-sm text-[var(--app-fg)]"
+                        >
+                          {annotation.selectedText}
+                        </span>
+                        {annotation.note && (
+                          <span
+                            data-testid="library-search-annotation-note"
+                            className="mt-0.5 block truncate text-xs text-[var(--app-muted)]"
+                          >
+                            {annotation.note}
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
+        )}
+
+        {!showSearchResults && loaded && books.length === 0 && (
           <div
             data-testid="library-empty"
             className="mx-auto mt-16 w-full max-w-md rounded-2xl border border-[color:var(--app-border)] bg-[var(--app-panel)] p-8 text-center shadow-sm"
@@ -185,7 +339,7 @@ export default function Library() {
           </div>
         )}
 
-        {books.length > 0 && (
+        {!showSearchResults && books.length > 0 && (
           <ul
             data-testid="library-grid"
             className="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-4"
