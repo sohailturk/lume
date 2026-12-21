@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect } from 'react';
 import Library from './components/Library';
 import Reader from './components/Reader';
+import { handleShortcutKeyEvent } from './lib/shortcut-handler';
 import { useLibraryStore } from './stores/library';
 import { usePreferencesStore } from './stores/preferences';
 
@@ -26,6 +27,16 @@ export default function App() {
     };
     window.addEventListener('lume:open-file', onOpenRequest);
     return () => window.removeEventListener('lume:open-file', onOpenRequest);
+  }, []);
+
+  // Register application shortcuts explicitly on the WebView document. Capture
+  // phase lets us preventDefault before WebView defaults for Ctrl+F/O/L.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      handleShortcutKeyEvent(event);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, []);
 
   useLayoutEffect(() => {
