@@ -65,7 +65,7 @@ function assertDebugBuild() {
 
 function assertReleaseBuild() {
   const js = distJsText();
-  for (const forbidden of ['__LUME_E2E__', 'e2e_open_file_by_path', 'openFileByPath', 'setNextSavePath']) {
+  for (const forbidden of ['__LUME_E2E__', 'e2e_open_file_by_path', 'openFileByPath', 'setNextSavePath', 'setNextOpenPath']) {
     assert(!js.includes(forbidden), `release frontend bundle still contains "${forbidden}"`);
     assert(
       !binaryContains(releaseExe, forbidden),
