@@ -96,12 +96,18 @@ describe('debounced progress saver', () => {
 
   it('logs and does not throw when the save fails', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const saver = createDebouncedProgressSaver<ReadingProgress>(async () => {
-      throw new Error('db down');
-    });
+    const onError = vi.fn();
+    const saver = createDebouncedProgressSaver<ReadingProgress>(
+      async () => {
+        throw new Error('db down');
+      },
+      500,
+      onError,
+    );
     saver.schedule(makeProgress({ bookId: 'b', scrollPercent: 0.3 }));
     await expect(saver.flush()).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'db down' }));
     warn.mockRestore();
   });
 });

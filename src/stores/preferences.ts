@@ -6,6 +6,17 @@ import {
   PREFERENCE_MIGRATION_KEY,
   type RawPreferenceBackend,
 } from '../lib/preferences-migration';
+import { useReaderStore } from './reader';
+
+function errorDetail(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+type PreferenceErrorReporter = (description: string, error: unknown) => void;
+
+function reportPreferenceError(description: string, error: unknown): void {
+  useReaderStore.getState().showError(description, errorDetail(error) || 'Unknown error');
+}
 
 export const DEFAULT_READER_PREFERENCES: ReaderPreferences = {
   theme: 'light',
@@ -65,6 +76,7 @@ export function isValidPreference<K extends keyof ReaderPreferences>(
 
 export function createLocalStoragePreferencesStore(
   getStorage: () => Storage = () => globalThis.localStorage,
+  onError?: PreferenceErrorReporter,
 ): PreferencesStore {
   return {
     async get(key) {
@@ -73,15 +85,18 @@ export function createLocalStoragePreferencesStore(
         if (raw == null) return undefined;
         const parsed: unknown = JSON.parse(raw);
         return isValidPreference(key, parsed) ? parsed : undefined;
-      } catch {
+      } catch (error) {
+        if (error instanceof SyntaxError) return undefined;
+        onError?.('Could not load preferences', error);
         return undefined;
       }
     },
     async set(key, value) {
       try {
         getStorage().setItem(PREFERENCE_STORAGE_PREFIX + key, JSON.stringify(value));
-      } catch {
+      } catch (error) {
         // Storage may be unavailable or full; preferences stay in memory.
+        onError?.('Could not save preference', error);
       }
     },
   };
@@ -90,6 +105,7 @@ export function createLocalStoragePreferencesStore(
 /** SQLite-backed PreferencesStore (Stage 4). Values are JSON in `preferences`. */
 export function createSqlitePreferencesStore(
   call: typeof invoke = invoke,
+  onError?: PreferenceErrorReporter,
 ): PreferencesStore {
   return {
     async get(key) {
@@ -98,7 +114,8 @@ export function createSqlitePreferencesStore(
         if (raw == null) return undefined;
         const parsed: unknown = JSON.parse(raw);
         return isValidPreference(key, parsed) ? parsed : undefined;
-      } catch {
+      } catch (error) {
+        onError?.('Could not load preferences', error);
         return undefined;
       }
     },
@@ -107,6 +124,7 @@ export function createSqlitePreferencesStore(
         await call('set_preference', { key, value: JSON.stringify(value) });
       } catch (error) {
         console.warn('Failed to save preference', key, error);
+        onError?.('Could not save preference', error);
       }
     },
   };
@@ -136,10 +154,14 @@ export function runPreferenceMigration(): Promise<void> {
           isValid: (key, value) =>
             PREFERENCE_KEYS.includes(key as keyof ReaderPreferences) &&
             isValidPreference(key as keyof ReaderPreferences, value),
-          onError: (key, error) => console.warn('Could not migrate preference', key, error),
+          onError: (key, error) => {
+            console.warn('Could not migrate preference', key, error);
+            reportPreferenceError('Could not migrate preferences', error);
+          },
         });
       } catch (error) {
         console.warn('Preference migration failed; will retry on next launch', error);
+        reportPreferenceError('Could not migrate preferences', error);
         migrationPromise = null;
       }
     })();
@@ -186,7 +208,13 @@ export function createPreferencesStore(backend: PreferencesStore) {
   }));
 }
 
-export const localStoragePreferencesStore = createLocalStoragePreferencesStore();
-export const sqlitePreferencesStore = createSqlitePreferencesStore();
+export const localStoragePreferencesStore = createLocalStoragePreferencesStore(
+  undefined,
+  reportPreferenceError,
+);
+export const sqlitePreferencesStore = createSqlitePreferencesStore(
+  invoke,
+  reportPreferenceError,
+);
 
 export const usePreferencesStore = createPreferencesStore(sqlitePreferencesStore);

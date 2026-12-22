@@ -41,4 +41,22 @@ describe('SQLite PreferencesStore backend', () => {
     expect(await store.get('fontSize')).toBeUndefined();
     await expect(store.set('theme', 'light')).resolves.toBeUndefined();
   });
+
+  it('reports command failures through the toast reporter callback', async () => {
+    const fakeInvoke = (async () => {
+      throw new Error('db unavailable');
+    }) as unknown as Parameters<typeof createSqlitePreferencesStore>[0];
+    const errors: Array<[string, unknown]> = [];
+    const store = createSqlitePreferencesStore(fakeInvoke, (description, error) => {
+      errors.push([description, error]);
+    });
+    expect(await store.get('theme')).toBeUndefined();
+    await store.set('theme', 'dark');
+    expect(errors.map(([description]) => description)).toEqual([
+      'Could not load preferences',
+      'Could not save preference',
+    ]);
+    expect(errors[0]![1]).toBeInstanceOf(Error);
+    expect(errors[1]![1]).toBeInstanceOf(Error);
+  });
 });

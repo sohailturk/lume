@@ -100,6 +100,7 @@ export interface DebouncedProgressSaver<T> {
 export function createDebouncedProgressSaver<T>(
   save: (value: T) => Promise<void>,
   delayMs: number = PROGRESS_DEBOUNCE_MS,
+  onError?: (error: unknown) => void,
 ): DebouncedProgressSaver<T> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let pending: { value: T } | null = null;
@@ -115,6 +116,7 @@ export function createDebouncedProgressSaver<T>(
       await save(next.value);
     } catch (error) {
       console.warn('Failed to save reading progress', error);
+      onError?.(error);
     }
   };
 

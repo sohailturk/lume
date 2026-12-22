@@ -19,6 +19,8 @@ export interface RegisterBookArgs {
   epubBook?: BookMetaSource | null;
   markdownSource?: string;
   now?: string;
+  /** Called when writing the extracted cover fails (the book still imports). */
+  onCoverError?: (error: unknown) => void;
 }
 
 interface BookInput {
@@ -64,6 +66,7 @@ export async function registerBookInLibrary(args: RegisterBookArgs): Promise<Lib
       }
     } catch (error) {
       console.warn('Could not save book cover', error);
+      args.onCoverError?.(error);
     }
   }
 

@@ -8,6 +8,17 @@ import {
   type LibrarySearchResults,
 } from '../lib/library-search';
 import type { Book, ReadingProgress } from '../types';
+import { useReaderStore } from './reader';
+
+function errorDetail(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function reportError(title: string, error: unknown): string {
+  const detail = errorDetail(error) || 'Unknown error';
+  useReaderStore.getState().showError(title, detail);
+  return detail;
+}
 
 export type LibraryView = 'library' | 'reader';
 
@@ -66,6 +77,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   loadBooks: async () => {
     try {
       const books = await invoke<LibraryBook[]>('list_books');
+      let progressFailed = false;
+      let progressFailure: unknown = null;
       const progressEntries = await Promise.all(
         books.map(async (book) => {
           try {
@@ -73,7 +86,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
               bookId: book.id,
             });
             return [book.id, progress?.scrollPercent ?? 0] as const;
-          } catch {
+          } catch (error) {
+            progressFailed = true;
+            progressFailure = error;
             return [book.id, 0] as const;
           }
         }),
@@ -84,8 +99,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         loaded: true,
         error: null,
       });
+      if (progressFailed) {
+        reportError('Could not load reading progress', progressFailure);
+      }
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
+      const detail = reportError('Could not load library', error);
       console.warn('Failed to load library', error);
       set({ loaded: true, error: detail });
     }
@@ -96,7 +114,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       const path = await get().picker();
       if (path) get().requestOpenPath(path);
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
+      const detail = reportError('Could not open file picker', error);
       console.warn('Failed to open file picker', error);
       set({ error: detail || 'Could not open file picker' });
     }
@@ -107,7 +125,15 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   consumePendingOpen: () => set({ pendingOpenPath: null }),
 
   openBook: (book) => {
-    if (!book.exists) return;
+    if (!book.exists) {
+      useReaderStore
+        .getState()
+        .showError(
+          'Could not open book',
+          `File not found for "${book.title}". Locate the file to open it.`,
+        );
+      return;
+    }
     set({ view: 'reader', pendingOpenPath: book.filePath, pendingAnnotationId: null });
   },
 
@@ -118,7 +144,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       await invoke('delete_book', { id });
     } catch (error) {
       console.warn('Failed to delete book', error);
-      set({ error: error instanceof Error ? error.message : String(error) });
+      set({ error: reportError('Could not delete book', error) });
     }
     await get().loadBooks();
     const query = get().searchQuery.trim();
@@ -136,7 +162,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       return updated;
     } catch (error) {
       console.warn('Failed to locate book file', error);
-      set({ error: error instanceof Error ? error.message : String(error) });
+      set({ error: reportError('Could not locate book file', error) });
       await get().loadBooks();
       return null;
     }
@@ -159,7 +185,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       set({ searchResults: results, searching: false, searchError: null });
     } catch (error) {
       if (sequence !== searchSequence) return;
-      const detail = error instanceof Error ? error.message : String(error);
+      const detail = reportError('Library search failed', error);
       console.warn('Failed to search library', error);
       set({
         searchResults: EMPTY_LIBRARY_SEARCH,
@@ -182,9 +208,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   openSearchBook: (book) => {
     const existing = get().books.find((entry) => entry.id === book.id);
     if (existing && !existing.exists) {
-      set({
-        error: `File not found for "${book.title}". Locate the file to open it.`,
-      });
+      const detail = `File not found for "${book.title}". Locate the file to open it.`;
+      useReaderStore.getState().showError('Could not open book', detail);
+      set({ error: detail });
       return;
     }
     set({
@@ -197,11 +223,15 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   openAnnotationResult: (result) => {
     const book = get().books.find((entry) => entry.id === result.bookId);
     if (!book) {
-      set({ error: 'The book for this annotation is no longer in the library.' });
+      const detail = 'The book for this annotation is no longer in the library.';
+      useReaderStore.getState().showError('Could not open annotation', detail);
+      set({ error: detail });
       return;
     }
     if (!book.exists) {
-      set({ error: `File not found for "${book.title}". Locate the file to open this annotation.` });
+      const detail = `File not found for "${book.title}". Locate the file to open this annotation.`;
+      useReaderStore.getState().showError('Could not open annotation', detail);
+      set({ error: detail });
       return;
     }
     set({
