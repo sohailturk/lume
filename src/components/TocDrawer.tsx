@@ -62,7 +62,7 @@ export function TocDrawer({ toc, activeLabel, onSelect, onClose }: TocDrawerProp
       id="toc-drawer"
       data-testid="toc-drawer"
       aria-label="Table of contents"
-      className="flex w-72 shrink-0 flex-col border-r border-[color:var(--app-border)] bg-[var(--app-panel)]"
+      className="absolute inset-y-0 left-0 z-20 flex w-72 flex-col border-r border-[color:var(--app-border)] bg-[var(--app-panel)] shadow-2xl"
     >
       <div className="flex items-center justify-between border-b border-[color:var(--app-border)] px-3 py-2.5"
       >

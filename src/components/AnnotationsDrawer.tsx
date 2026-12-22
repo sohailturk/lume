@@ -185,7 +185,7 @@ export function AnnotationsDrawer({
       id="annotations-drawer"
       data-testid="annotations-drawer"
       aria-label="Annotations"
-      className="flex w-80 shrink-0 flex-col border-l border-[color:var(--app-border)] bg-[var(--app-panel)]"
+      className="absolute inset-y-0 right-0 z-20 flex w-80 flex-col border-l border-[color:var(--app-border)] bg-[var(--app-panel)] shadow-2xl"
     >
       <div className="flex items-center justify-between border-b border-[color:var(--app-border)] px-3 py-2.5">
         <h2 className="text-sm font-semibold tracking-wide text-[var(--app-fg)]">

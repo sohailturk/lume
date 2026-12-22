@@ -4,6 +4,8 @@ import type { LibraryBook } from '../lib/library';
 import { hasSearchResults } from '../lib/library-search';
 import { useLibraryStore } from '../stores/library';
 import { usePreferencesStore } from '../stores/preferences';
+import { useReaderStore } from '../stores/reader';
+import { ErrorToast } from './ErrorToast';
 
 const primaryButton =
   'rounded-md bg-[var(--app-accent)] px-3 py-1.5 text-sm font-semibold text-[var(--app-accent-fg)] transition-colors hover:bg-[var(--app-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50';
@@ -116,6 +118,7 @@ export default function Library() {
   const books = useLibraryStore((state) => state.books);
   const loaded = useLibraryStore((state) => state.loaded);
   const error = useLibraryStore((state) => state.error);
+  const errorToast = useReaderStore((state) => state.errorToast);
   const progressByBookId = useLibraryStore((state) => state.progressByBookId);
   const theme = usePreferencesStore((state) => state.theme);
   const hydrated = usePreferencesStore((state) => state.hydrated);
@@ -144,6 +147,12 @@ export default function Library() {
       .pickAndOpen()
       .catch((pickerError: unknown) => {
         console.warn('Failed to open file picker', pickerError);
+        useReaderStore
+          .getState()
+          .showError(
+            'Could not open file picker',
+            pickerError instanceof Error ? pickerError.message : String(pickerError),
+          );
       });
   };
 
@@ -350,6 +359,13 @@ export default function Library() {
           </ul>
         )}
       </section>
+
+      {errorToast && (
+        <ErrorToast
+          toast={errorToast}
+          onDismiss={() => useReaderStore.getState().dismissToast()}
+        />
+      )}
     </main>
   );
 }

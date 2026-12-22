@@ -85,7 +85,17 @@ const resolveAssetUrl = (url: string): string => new URL(url, window.location.hr
 
 async function saveBookToLibrary(args: RegisterBookArgs): Promise<LibraryBook | null> {
   try {
-    const book = await registerBookInLibrary(args);
+    const book = await registerBookInLibrary({
+      ...args,
+      onCoverError: (error) => {
+        useReaderStore
+          .getState()
+          .showError(
+            'Could not save book cover',
+            error instanceof Error ? error.message : String(error),
+          );
+      },
+    });
     await useLibraryStore.getState().loadBooks();
     return book;
   } catch (error) {
@@ -101,6 +111,12 @@ async function loadProgress(bookId: string): Promise<ReadingProgress | null> {
     return await invoke<ReadingProgress | null>('get_progress', { bookId });
   } catch (error) {
     console.warn('Failed to load reading progress', error);
+    useReaderStore
+      .getState()
+      .showError(
+        'Could not load reading progress',
+        error instanceof Error ? error.message : String(error),
+      );
     return null;
   }
 }
@@ -111,7 +127,19 @@ function renderRenderer(view: FoliateView | null): void {
     renderer?.render?.();
   } catch (error) {
     console.warn('Failed to re-render foliate view', error);
+    useReaderStore
+      .getState()
+      .showError(
+        'Could not update the book view',
+        error instanceof Error ? error.message : String(error),
+      );
   }
+}
+
+function navigationErrorTitle(action: 'next' | 'prev' | 'chapter'): string {
+  if (action === 'next') return 'Could not turn to the next page';
+  if (action === 'prev') return 'Could not turn to the previous page';
+  return 'Could not jump to chapter';
 }
 
 export default function Reader() {
@@ -176,9 +204,20 @@ export default function Reader() {
     attemptedIndex: number | null;
   } | null>(null);
   const progressSaverRef = useRef<DebouncedProgressSaver<ReadingProgress>>(
-    createDebouncedProgressSaver<ReadingProgress>(async (progress) => {
-      await invoke('save_progress', { progress });
-    }),
+    createDebouncedProgressSaver<ReadingProgress>(
+      async (progress) => {
+        await invoke('save_progress', { progress });
+      },
+      undefined,
+      (error) => {
+        useReaderStore
+          .getState()
+          .showError(
+            'Could not save reading progress',
+            error instanceof Error ? error.message : String(error),
+          );
+      },
+    ),
   );
   const cacheRef = useRef<HighlightCache>(new HighlightCache());
   const openTokenRef = useRef(0);
@@ -274,6 +313,12 @@ export default function Reader() {
         cfi = view.getCFI(index, range);
       } catch (error) {
         console.warn('Could not build CFI for selection', error);
+        useReaderStore
+          .getState()
+          .showError(
+            'Could not create highlight',
+            error instanceof Error ? error.message : String(error),
+          );
       }
       if (!cfi || !cfi.startsWith('epubcfi(')) {
         handleSelection(null);
@@ -313,7 +358,15 @@ export default function Reader() {
       rendered.delete(annotation.id);
       void Promise.resolve()
         .then(() => view.deleteAnnotation({ value: annotation.anchor, id: annotation.id }))
-        .catch((error) => console.warn('Could not remove annotation from overlay', error));
+        .catch((error) => {
+          console.warn('Could not remove annotation from overlay', error);
+          useReaderStore
+            .getState()
+            .showError(
+              'Could not update highlight',
+              error instanceof Error ? error.message : String(error),
+            );
+        });
     };
     if (reset) {
       for (const annotation of Array.from(rendered.values())) remove(annotation);
@@ -336,7 +389,15 @@ export default function Reader() {
             color: annotation.color,
           }),
         )
-        .catch((error) => console.warn('Could not draw annotation', error));
+        .catch((error) => {
+          console.warn('Could not draw annotation', error);
+          useReaderStore
+            .getState()
+            .showError(
+              'Could not draw highlight',
+              error instanceof Error ? error.message : String(error),
+            );
+        });
     }
   }, []);
 
@@ -624,7 +685,14 @@ export default function Reader() {
     }
     const view = viewRef.current;
     if (!view) return;
-    void queueNavigation(view, (target) => target.next());
+    void queueNavigation(view, (target) => target.next()).catch((error) => {
+      useReaderStore
+        .getState()
+        .showError(
+          navigationErrorTitle('next'),
+          error instanceof Error ? error.message : String(error),
+        );
+    });
   }, [queueNavigation]);
 
   const goPrev = useCallback(() => {
@@ -634,7 +702,14 @@ export default function Reader() {
     }
     const view = viewRef.current;
     if (!view) return;
-    void queueNavigation(view, (target) => target.prev());
+    void queueNavigation(view, (target) => target.prev()).catch((error) => {
+      useReaderStore
+        .getState()
+        .showError(
+          navigationErrorTitle('prev'),
+          error instanceof Error ? error.message : String(error),
+        );
+    });
   }, [queueNavigation]);
 
   const handleKeyDown = useCallback((event: KeyboardEvent) => {
@@ -879,7 +954,17 @@ export default function Reader() {
                 await maybeRestore();
               }
             })
-            .catch((error) => console.warn('Failed to enhance code blocks', error));
+            .catch((error) => {
+              console.warn('Failed to enhance code blocks', error);
+              if (token === openTokenRef.current && viewRef.current === view) {
+                useReaderStore
+                  .getState()
+                  .showError(
+                    'Could not format code blocks',
+                    error instanceof Error ? error.message : String(error),
+                  );
+              }
+            });
         });
         view.addEventListener('draw-annotation', (event) => {
           const detail = event.detail;
@@ -888,6 +973,12 @@ export default function Reader() {
             detail.draw(Overlayer.highlight, { color });
           } catch (error) {
             console.warn('Failed to draw annotation', error);
+            useReaderStore
+              .getState()
+              .showError(
+                'Could not draw highlight',
+                error instanceof Error ? error.message : String(error),
+              );
           }
         });
         view.addEventListener('create-overlay', () => {
@@ -996,13 +1087,32 @@ export default function Reader() {
         } catch {
           // Keep the raw fragment if it is not valid percent-encoding.
         }
-        markdownRef.current?.scrollToHeading(id);
+        const jumped = markdownRef.current?.scrollToHeading(id) ?? false;
+        if (!jumped) {
+          useReaderStore
+            .getState()
+            .showError(
+              navigationErrorTitle('chapter'),
+              'The chapter location is unavailable in this document.',
+            );
+          return;
+        }
         focusViewport();
         return;
       }
       const view = viewRef.current;
       if (!view) return;
-      void queueNavigation(view, (target) => target.goTo(href)).finally(() => focusViewport());
+      void queueNavigation(view, (target) => target.goTo(href))
+        .then(() => focusViewport())
+        .catch((error) => {
+          focusViewport();
+          useReaderStore
+            .getState()
+            .showError(
+              navigationErrorTitle('chapter'),
+              error instanceof Error ? error.message : String(error),
+            );
+        });
     },
     [focusViewport, queueNavigation],
   );
