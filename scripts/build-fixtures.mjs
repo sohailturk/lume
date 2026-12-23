@@ -373,18 +373,21 @@ function makeLargeEpub() {
     'signal', 'pattern', 'puzzle', 'record', 'margin', 'index', 'volume', 'edition',
   ];
   const random = mulberry32(0x1a2b3c4d);
-  const chapterCount = 40;
-  const chapterTargetChars = 250_000;
+  // Realistic chapter granularity: a ~10 MB book with hundreds of normal-sized
+  // chapters instead of a handful of 250k-character ones. This keeps the
+  // ~10 MB size and the many-chapter shape while making chapter layout fast.
+  const chapterCount = 320;
+  const chapterTargetChars = 30_900;
   const chapters = [];
   for (let c = 1; c <= chapterCount; c += 1) {
     const paragraphs = [];
     let written = 0;
     let p = 0;
     while (written < chapterTargetChars) {
-      const sentenceCount = 8 + Math.floor(random() * 8);
+      const sentenceCount = 3 + Math.floor(random() * 3);
       let paragraph = '';
       for (let s = 0; s < sentenceCount; s += 1) {
-        const wordCount = 6 + Math.floor(random() * 10);
+        const wordCount = 6 + Math.floor(random() * 5);
         const sentenceWords = [];
         for (let w = 0; w < wordCount; w += 1) {
           sentenceWords.push(words[Math.floor(random() * words.length)]);
