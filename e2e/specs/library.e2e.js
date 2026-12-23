@@ -156,10 +156,19 @@ describe('Library and SQLite persistence', () => {
       const missingCard = (await cards()).find((entry) => entry.id === book.id);
       assert.match(missingCard.missingText, /File not found/);
       assert.equal(missingCard.hasLocateButton, true, 'Locate file button is shown');
-      // Clicking a missing card must not navigate into a broken reader.
+      // Clicking a missing card must not navigate into a broken reader, and
+      // the failure is surfaced as a toast on the Library view.
       await $(`[data-testid="library-book"][data-book-id="${book.id}"]`).click();
       assert.equal(await $('[data-testid="library-view"]').isDisplayed(), true);
       assert.equal(await $('[data-testid="reader-viewport"]').isExisting(), false);
+      const toast = await $('[data-testid="error-toast"]');
+      await toast.waitForDisplayed({ timeout: 5000 });
+      assert.match(await toast.getText(), /File not found/);
+      await $('[data-testid="error-toast-dismiss"]').click();
+      await browser.waitUntil(
+        async () => !(await $('[data-testid="error-toast"]').isExisting()),
+        { timeout: 5000, timeoutMsg: 'Library error toast did not dismiss' },
+      );
 
       // "Locate file…" opens the native dialog (not automatable); after the
       // picker returns a path, the store calls update_book_path. Verify that
