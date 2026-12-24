@@ -2,10 +2,16 @@ import { useEffect, useRef } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import type { LibraryBook } from '../lib/library';
 import { hasSearchResults } from '../lib/library-search';
+import { useChromeStore } from '../stores/chrome';
 import { useLibraryStore } from '../stores/library';
 import { usePreferencesStore } from '../stores/preferences';
 import { useReaderStore } from '../stores/reader';
 import { ErrorToast } from './ErrorToast';
+import {
+  FullscreenButton,
+  HideTopBarButton,
+  ShowTopBarButton,
+} from './WindowControls';
 
 const primaryButton =
   'rounded-md bg-[var(--app-accent)] px-3 py-1.5 text-sm font-semibold text-[var(--app-accent-fg)] transition-colors hover:bg-[var(--app-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50';
@@ -119,6 +125,7 @@ export default function Library() {
   const loaded = useLibraryStore((state) => state.loaded);
   const error = useLibraryStore((state) => state.error);
   const errorToast = useReaderStore((state) => state.errorToast);
+  const topBarHidden = useChromeStore((state) => state.topBarHidden);
   const progressByBookId = useLibraryStore((state) => state.progressByBookId);
   const theme = usePreferencesStore((state) => state.theme);
   const hydrated = usePreferencesStore((state) => state.hydrated);
@@ -164,9 +171,14 @@ export default function Library() {
       data-theme={theme}
       data-testid="library-view"
       data-preferences-hydrated={hydrated ? 'true' : 'false'}
-      className="flex h-full flex-col overflow-hidden bg-[var(--app-bg)] text-[var(--app-fg)]"
+      className="relative flex h-full flex-col overflow-hidden bg-[var(--app-bg)] text-[var(--app-fg)]"
     >
-      <header className="flex flex-wrap items-center gap-3 border-b border-[color:var(--app-border)] bg-[var(--app-panel)] px-4 py-3">
+      {!topBarHidden && (
+      <header
+        id="library-topbar"
+        data-testid="top-bar"
+        className="flex flex-wrap items-center gap-3 border-b border-[color:var(--app-border)] bg-[var(--app-panel)] px-4 py-3"
+      >
         <span className="text-xs font-semibold tracking-[0.2em] text-[var(--app-accent-text)] uppercase">
           Lume
         </span>
@@ -196,6 +208,7 @@ export default function Library() {
             </button>
           )}
         </div>
+        <FullscreenButton />
         <button
           type="button"
           data-testid="library-add-button"
@@ -204,7 +217,10 @@ export default function Library() {
         >
           Add Book
         </button>
+        <HideTopBarButton controlsId="library-topbar" />
       </header>
+      )}
+      {topBarHidden && <ShowTopBarButton controlsId="library-topbar" />}
 
       <section className="min-h-0 flex-1 overflow-y-auto p-6">
         {error && (

@@ -38,6 +38,7 @@ import { searchEpubBook } from '../lib/epub-search';
 import { handleShortcutKeyEvent } from '../lib/shortcut-handler';
 import type { InBookSearchResult } from '../lib/search';
 import { useAnnotationsStore } from '../stores/annotations';
+import { useChromeStore } from '../stores/chrome';
 import { useLibraryStore } from '../stores/library';
 import type { Annotation, ReadingProgress } from '../types';
 import { createMarkdownImageResolver } from '../lib/markdown-images';
@@ -71,6 +72,11 @@ import {
   type MarkdownSurfaceHandle,
 } from './ReaderSurface';
 import { TocDrawer } from './TocDrawer';
+import {
+  FullscreenButton,
+  HideTopBarButton,
+  ShowTopBarButton,
+} from './WindowControls';
 
 const secondaryButton =
   'rounded-md border border-[color:var(--app-border)] bg-[var(--app-control)] px-3 py-1.5 text-sm text-[var(--app-fg)] transition-colors hover:bg-[var(--app-control-hover)] disabled:cursor-not-allowed disabled:opacity-40';
@@ -155,6 +161,7 @@ export default function Reader() {
   const searchOpen = useReaderStore((state) => state.searchOpen);
   const searchFocusNonce = useReaderStore((state) => state.searchFocusNonce);
   const errorToast = useReaderStore((state) => state.errorToast);
+  const topBarHidden = useChromeStore((state) => state.topBarHidden);
   const pendingOpenPath = useLibraryStore((state) => state.pendingOpenPath);
   const pendingAnnotationId = useLibraryStore((state) => state.pendingAnnotationId);
   const hydrated = usePreferencesStore((state) => state.hydrated);
@@ -1329,9 +1336,14 @@ export default function Reader() {
     <main
       data-theme={theme}
       data-preferences-hydrated={hydrated ? 'true' : 'false'}
-      className="flex h-full flex-col overflow-hidden bg-[var(--app-bg)] text-[var(--app-fg)]"
+      className="relative flex h-full flex-col overflow-hidden bg-[var(--app-bg)] text-[var(--app-fg)]"
     >
-      <header className="flex flex-wrap items-center gap-2 border-b border-[color:var(--app-border)] bg-[var(--app-panel)] px-3 py-2">
+      {!topBarHidden && (
+      <header
+        id="reader-topbar"
+        data-testid="top-bar"
+        className="flex flex-wrap items-center gap-2 border-b border-[color:var(--app-border)] bg-[var(--app-panel)] px-3 py-2"
+      >
         <span className="mr-1 text-xs font-semibold tracking-[0.2em] text-[var(--app-accent-text)] uppercase">
           Lume
         </span>
@@ -1451,6 +1463,7 @@ export default function Reader() {
           >
             {exporting ? 'Exporting…' : 'Export'}
           </button>
+          <FullscreenButton />
           <div className="relative">
             <button
               type="button"
@@ -1476,8 +1489,11 @@ export default function Reader() {
           >
             Open Book
           </button>
+          <HideTopBarButton controlsId="reader-topbar" />
         </div>
       </header>
+      )}
+      {topBarHidden && <ShowTopBarButton controlsId="reader-topbar" />}
 
       <div
         data-testid="annotation-resolution-map"

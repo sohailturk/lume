@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect } from 'react';
 import Library from './components/Library';
 import Reader from './components/Reader';
 import { handleShortcutKeyEvent } from './lib/shortcut-handler';
+import { useChromeStore } from './stores/chrome';
 import { useLibraryStore } from './stores/library';
 import { usePreferencesStore } from './stores/preferences';
 
@@ -14,6 +15,7 @@ export default function App() {
   useEffect(() => {
     void usePreferencesStore.getState().hydrate();
     void useLibraryStore.getState().loadBooks();
+    void useChromeStore.getState().initFullscreen();
   }, []);
 
   // The debug/test bridge dispatches this event after validating a path; the
