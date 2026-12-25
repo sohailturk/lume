@@ -1,3 +1,4 @@
+import { useChromeStore } from '../stores/chrome';
 import { useLibraryStore } from '../stores/library';
 import { useReaderStore } from '../stores/reader';
 import { isEditableElement } from './navigation';
@@ -47,7 +48,19 @@ export function handleShortcutKeyEvent(event: KeyboardEvent): boolean {
       reader.setTocOpen(false);
       return true;
     }
+    const chrome = useChromeStore.getState();
+    if (chrome.fullscreen) {
+      event.preventDefault();
+      void chrome.setFullscreen(false);
+      return true;
+    }
     return false;
+  }
+
+  if (action === 'fullscreen') {
+    event.preventDefault();
+    void useChromeStore.getState().toggleFullscreen();
+    return true;
   }
 
   if (action === 'open') {

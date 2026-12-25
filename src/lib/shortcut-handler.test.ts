@@ -14,6 +14,7 @@ import {
   handleShortcutKeyEvent,
   isShortcutEditable,
 } from './shortcut-handler';
+import { useChromeStore } from '../stores/chrome';
 import { useLibraryStore } from '../stores/library';
 import { useReaderStore } from '../stores/reader';
 
@@ -125,6 +126,32 @@ describe('application keyboard shortcuts', () => {
     expect(noop.event.preventDefault).not.toHaveBeenCalled();
   });
 
+  it('F11 toggles fullscreen and Escape exits fullscreen when no panel is open', () => {
+    const originalToggle = useChromeStore.getState().toggleFullscreen;
+    const originalSet = useChromeStore.getState().setFullscreen;
+    const toggle = vi.fn(async () => {});
+    const setFullscreen = vi.fn(async () => {});
+    try {
+      useChromeStore.setState({ fullscreen: false, toggleFullscreen: toggle });
+      const f11 = send('F11');
+      expect(f11.handled).toBe(true);
+      expect(f11.event.preventDefault).toHaveBeenCalledTimes(1);
+      expect(toggle).toHaveBeenCalledTimes(1);
+
+      useChromeStore.setState({ fullscreen: true, setFullscreen });
+      const escape = send('Escape');
+      expect(escape.handled).toBe(true);
+      expect(escape.event.preventDefault).toHaveBeenCalledTimes(1);
+      expect(setFullscreen).toHaveBeenCalledWith(false);
+    } finally {
+      useChromeStore.setState({
+        fullscreen: false,
+        toggleFullscreen: originalToggle,
+        setFullscreen: originalSet,
+      });
+    }
+  });
+
   it('does not fire any shortcut while an input, textarea, select or contenteditable is focused', async () => {
     const picker = vi.fn(async () => 'C:/books/sample-code.epub');
     useLibraryStore.setState({ view: 'reader', picker });
@@ -147,6 +174,7 @@ describe('application keyboard shortcuts', () => {
         ['f', { ctrlKey: true }],
         ['l', { ctrlKey: true }],
         ['Escape', {}],
+        ['F11', {}],
       ] as const) {
         const { handled, event } = send(key, { ...options, target });
         expect(handled, `${target.tagName} ${key}`).toBe(false);

@@ -17,6 +17,7 @@ describe('keyboard shortcut resolution', () => {
     expect(resolveShortcut(key('l', { ctrlKey: true }), false)).toBe('library');
     expect(resolveShortcut(key('L', { ctrlKey: true }), false)).toBe('library');
     expect(resolveShortcut(key('Escape'), false)).toBe('escape');
+    expect(resolveShortcut(key('F11'), false)).toBe('fullscreen');
   });
 
   it('supports Cmd on macOS-style events', () => {
@@ -30,6 +31,7 @@ describe('keyboard shortcut resolution', () => {
     expect(resolveShortcut(key('f', { ctrlKey: true }), true)).toBeNull();
     expect(resolveShortcut(key('l', { ctrlKey: true }), true)).toBeNull();
     expect(resolveShortcut(key('Escape'), true)).toBeNull();
+    expect(resolveShortcut(key('F11'), true)).toBeNull();
   });
 
   it('ignores unrelated keys and modified combinations', () => {
@@ -37,6 +39,9 @@ describe('keyboard shortcut resolution', () => {
     expect(resolveShortcut(key('f'), false)).toBeNull();
     expect(resolveShortcut(key('Escape', { ctrlKey: true }), false)).toBeNull();
     expect(resolveShortcut(key('Escape', { shiftKey: true }), false)).toBeNull();
+    expect(resolveShortcut(key('F11', { ctrlKey: true }), false)).toBeNull();
+    expect(resolveShortcut(key('F11', { altKey: true }), false)).toBeNull();
+    expect(resolveShortcut(key('F11', { shiftKey: true }), false)).toBeNull();
     expect(
       resolveShortcut(key('f', { ctrlKey: true, shiftKey: true }), false),
     ).toBeNull();

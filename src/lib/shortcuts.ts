@@ -1,4 +1,4 @@
-export type ShortcutAction = 'open' | 'search' | 'library' | 'escape' | null;
+export type ShortcutAction = 'open' | 'search' | 'library' | 'escape' | 'fullscreen' | null;
 
 export interface ShortcutKeyLike {
   key: string;
@@ -19,6 +19,9 @@ export function resolveShortcut(
 ): ShortcutAction {
   if (editable || event.altKey) return null;
   const modifier = event.ctrlKey || event.metaKey;
+  if (event.key === 'F11') {
+    return modifier || event.shiftKey ? null : 'fullscreen';
+  }
   if (event.key === 'Escape') {
     return modifier || event.shiftKey ? null : 'escape';
   }
