@@ -43,7 +43,11 @@ describe('Fullscreen and collapsible top bar', () => {
     const hideButton = await $('[data-testid="topbar-hide-button"]');
     await hideButton.waitForDisplayed({ timeout: 5000 });
     assert.equal(await hideButton.getAttribute('aria-label'), 'Hide top bar');
-    assert.match(await hideButton.getText(), /▲/);
+    assert.equal(
+      await hideButton.$('svg[data-icon="panel-hide"]').isExisting(),
+      true,
+      'Hide top bar button shows the panel-hide icon',
+    );
 
     const viewportBefore = await rectOf('[data-testid="reader-viewport"]');
     await hideButton.click();
@@ -55,7 +59,11 @@ describe('Fullscreen and collapsible top bar', () => {
     await showButton.waitForDisplayed({ timeout: 5000 });
     assert.equal(await showButton.getAttribute('aria-label'), 'Show top bar');
     assert.match(await showButton.getText(), /Show bar/);
-    assert.match(await showButton.getText(), /▼/);
+    assert.equal(
+      await showButton.$('svg[data-icon="panel-show"]').isExisting(),
+      true,
+      'Show top bar button shows the panel-show icon',
+    );
 
     const viewportAfter = await rectOf('[data-testid="reader-viewport"]');
     assert.ok(
