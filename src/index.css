@@ -3,3 +3,4 @@
 @import "tailwindcss/utilities.css" layer(utilities);
 @import "./styles/app-reset.css";
 @import "./styles/reader-theme.css";
+@import "./styles/app-chrome.css";
