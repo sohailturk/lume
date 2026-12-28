@@ -1,24 +1,19 @@
 import { usePreferencesStore } from '../stores/preferences';
 import type { ReaderPreferences } from '../types';
+import { Button } from './Button';
+import { Icon, type IconName } from './Icon';
 
-const THEME_OPTIONS: { value: ReaderPreferences['theme']; label: string }[] = [
-  { value: 'light', label: 'Light' },
-  { value: 'sepia', label: 'Sepia' },
-  { value: 'dark', label: 'Dark' },
-  { value: 'oled', label: 'OLED Black' },
+const THEME_OPTIONS: { value: ReaderPreferences['theme']; label: string; icon: IconName }[] = [
+  { value: 'light', label: 'Light', icon: 'sun' },
+  { value: 'sepia', label: 'Sepia', icon: 'coffee' },
+  { value: 'dark', label: 'Dark', icon: 'moon' },
+  { value: 'oled', label: 'OLED Black', icon: 'contrast' },
 ];
 
-const FONT_OPTIONS: { value: ReaderPreferences['fontFamily']; label: string }[] = [
-  { value: 'serif', label: 'Serif' },
-  { value: 'sans', label: 'Sans' },
+const FONT_OPTIONS: { value: ReaderPreferences['fontFamily']; label: string; icon: IconName }[] = [
+  { value: 'serif', label: 'Serif', icon: 'type' },
+  { value: 'sans', label: 'Sans', icon: 'text' },
 ];
-
-const optionBase =
-  'rounded-md border px-2.5 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-accent)]';
-const optionSelected =
-  'border-[color:var(--app-accent)] bg-[var(--app-accent)] text-[var(--app-accent-fg)]';
-const optionIdle =
-  'border-[color:var(--app-border)] bg-[var(--app-control)] text-[var(--app-fg)] hover:bg-[var(--app-control-hover)]';
 
 interface RangeControlProps {
   id: string;
@@ -36,7 +31,12 @@ function RangeControl({ id, label, value, display, min, max, step, onChange }: R
     <label className="block" htmlFor={id}>
       <span className="flex items-center justify-between text-xs text-[var(--app-muted)]">
         <span className="font-medium text-[var(--app-fg)]">{label}</span>
-        <span data-testid={`${id}-value`}>{display}</span>
+        <span
+          data-testid={`${id}-value`}
+          className="rounded-md bg-[var(--app-control)] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--app-fg)]"
+        >
+          {display}
+        </span>
       </span>
       <input
         id={id}
@@ -47,7 +47,7 @@ function RangeControl({ id, label, value, display, min, max, step, onChange }: R
         step={step}
         value={value}
         onChange={(event) => onChange(Number(event.target.value))}
-        className="mt-1.5 w-full accent-[var(--app-accent)]"
+        className="lume-range mt-1.5"
       />
     </label>
   );
@@ -70,19 +70,22 @@ export function ReaderSettings({ onClose }: ReaderSettingsProps) {
       data-testid="reader-settings"
       role="dialog"
       aria-label="Reader settings"
-      className="absolute top-full right-0 z-30 mt-2 w-80 rounded-xl border border-[color:var(--app-border)] bg-[var(--app-panel)] p-4 text-[var(--app-fg)] shadow-2xl shadow-black/25"
+      className="absolute top-full right-0 z-40 mt-2 w-80 rounded-2xl border border-[color:var(--app-border)] bg-[var(--app-panel)] p-4 text-[var(--app-fg)] shadow-2xl shadow-black/25"
     >
       <div className="mb-3 flex items-center justify-between">
-        <h2 className="text-sm font-semibold">Reader settings</h2>
-        <button
-          type="button"
+        <h2 className="lume-panel-title">
+          <Icon name="settings" size={15} className="text-[var(--app-accent-text)]" />
+          Reader settings
+        </h2>
+        <Button
           data-testid="settings-close-button"
           aria-label="Close reader settings"
+          title="Close"
+          variant="ghost"
+          size="iconSm"
+          icon="close"
           onClick={onClose}
-          className="rounded-md px-2 py-0.5 text-lg leading-none text-[var(--app-muted)] hover:bg-[var(--app-control)] hover:text-[var(--app-fg)]"
-        >
-          ×
-        </button>
+        />
       </div>
 
       <fieldset className="mb-4">
@@ -91,16 +94,18 @@ export function ReaderSettings({ onClose }: ReaderSettingsProps) {
         </legend>
         <div className="grid grid-cols-2 gap-1.5">
           {THEME_OPTIONS.map((option) => (
-            <button
+            <Button
               key={option.value}
-              type="button"
               data-testid={`theme-${option.value}`}
               aria-pressed={theme === option.value}
+              active={theme === option.value}
+              size="sm"
+              icon={option.icon}
+              className="w-full"
               onClick={() => setPreference('theme', option.value)}
-              className={`${optionBase} ${theme === option.value ? optionSelected : optionIdle}`}
             >
               {option.label}
-            </button>
+            </Button>
           ))}
         </div>
       </fieldset>
@@ -111,16 +116,18 @@ export function ReaderSettings({ onClose }: ReaderSettingsProps) {
         </legend>
         <div className="grid grid-cols-2 gap-1.5">
           {FONT_OPTIONS.map((option) => (
-            <button
+            <Button
               key={option.value}
-              type="button"
               data-testid={`font-${option.value}`}
               aria-pressed={fontFamily === option.value}
+              active={fontFamily === option.value}
+              size="sm"
+              icon={option.icon}
+              className="w-full"
               onClick={() => setPreference('fontFamily', option.value)}
-              className={`${optionBase} ${fontFamily === option.value ? optionSelected : optionIdle}`}
             >
               {option.label}
-            </button>
+            </Button>
           ))}
         </div>
       </fieldset>

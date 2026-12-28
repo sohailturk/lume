@@ -6,6 +6,8 @@ import {
   type AnnotationColor,
   type SelectionDraft,
 } from '../lib/annotations';
+import { Button } from './Button';
+import { Icon } from './Icon';
 
 interface HighlightToolbarProps {
   draft: SelectionDraft;
@@ -58,11 +60,14 @@ export function HighlightToolbar({ draft, onCreate, onDismiss }: HighlightToolba
         if (tag !== 'INPUT') event.preventDefault();
       }}
       style={{ position: 'fixed', left, top, width, zIndex: 60 }}
-      className="rounded-xl border border-[color:var(--app-border)] bg-[var(--app-panel)] p-2 text-sm text-[var(--app-fg)] shadow-2xl shadow-black/30"
+      className="rounded-2xl border border-[color:var(--app-border)] bg-[var(--app-panel)] p-2.5 text-sm text-[var(--app-fg)] shadow-2xl shadow-black/30"
     >
       <div className="flex items-center gap-2">
-        <span className="text-xs font-semibold tracking-wide text-[var(--app-muted)]">Highlight</span>
-        <div className="flex items-center gap-1" role="group" aria-label="Highlight color">
+        <span className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[var(--app-muted)]">
+          <Icon name="annotations" size={14} className="text-[var(--app-accent-text)]" />
+          Highlight
+        </span>
+        <div className="flex items-center gap-1.5" role="group" aria-label="Highlight color">
           {ANNOTATION_COLORS.map((color) => (
             <button
               key={color}
@@ -75,7 +80,7 @@ export function HighlightToolbar({ draft, onCreate, onDismiss }: HighlightToolba
                 setSelectedColor(color);
                 void submit(color, note);
               }}
-              className="h-6 w-6 rounded-full border-2 transition-transform hover:scale-110 disabled:cursor-not-allowed disabled:opacity-50"
+              className="h-6 w-6 rounded-full border-2 shadow-sm transition-transform hover:scale-110 disabled:cursor-not-allowed disabled:opacity-50"
               style={{
                 backgroundColor: ANNOTATION_COLOR_HEX[color],
                 borderColor: selectedColor === color ? 'var(--app-fg)' : 'transparent',
@@ -83,15 +88,16 @@ export function HighlightToolbar({ draft, onCreate, onDismiss }: HighlightToolba
             />
           ))}
         </div>
-        <button
-          type="button"
+        <Button
           data-testid="highlight-toolbar-close"
           aria-label="Dismiss highlight toolbar"
+          title="Dismiss"
+          variant="ghost"
+          size="iconSm"
+          icon="close"
+          className="ml-auto"
           onClick={onDismiss}
-          className="ml-auto rounded-md px-1.5 py-0.5 text-base leading-none text-[var(--app-muted)] hover:bg-[var(--app-control)] hover:text-[var(--app-fg)]"
-        >
-          ×
-        </button>
+        />
       </div>
       <div className="mt-2 flex items-center gap-2">
         <input
@@ -110,17 +116,18 @@ export function HighlightToolbar({ draft, onCreate, onDismiss }: HighlightToolba
               onDismiss();
             }
           }}
-          className="min-w-0 flex-1 rounded-md border border-[color:var(--app-border)] bg-[var(--app-bg)] px-2 py-1 text-sm text-[var(--app-fg)] placeholder:text-[var(--app-muted)] focus:border-[color:var(--app-accent)] focus:outline-none"
+          className="lume-input min-w-0 flex-1"
         />
-        <button
-          type="button"
+        <Button
           data-testid="highlight-save-button"
+          variant="primary"
+          size="sm"
+          icon="check"
           disabled={busy}
           onClick={() => void submit(selectedColor, note)}
-          className="rounded-md bg-[var(--app-accent)] px-2.5 py-1 text-xs font-semibold text-[var(--app-accent-fg)] transition-colors hover:bg-[var(--app-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {note.trim() ? 'Save' : 'Highlight'}
-        </button>
+        </Button>
       </div>
     </div>
   );

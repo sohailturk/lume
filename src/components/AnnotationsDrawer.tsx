@@ -7,6 +7,8 @@ import {
   type AnnotationColor,
 } from '../lib/annotations';
 import type { Annotation } from '../types';
+import { Button } from './Button';
+import { Icon } from './Icon';
 
 interface AnnotationsDrawerProps {
   annotations: Annotation[];
@@ -59,13 +61,13 @@ function AnnotationItem({
       data-testid="annotation-item"
       data-annotation-id={annotation.id}
       data-annotation-color={annotation.color}
-      className="rounded-lg border border-[color:var(--app-border)] bg-[var(--app-bg)] p-2.5"
+      className="rounded-xl border border-[color:var(--app-border)] bg-[var(--app-bg)] p-2.5 shadow-sm"
     >
       <div className="flex items-start gap-2">
         <span
           aria-hidden="true"
           data-testid="annotation-color-indicator"
-          className="mt-1 h-3 w-3 shrink-0 rounded-full border border-black/10"
+          className="mt-1 h-3 w-3 shrink-0 rounded-full border border-black/10 shadow-sm"
           style={{ backgroundColor: annotationColorHex(annotation.color) }}
         />
         <blockquote
@@ -81,9 +83,10 @@ function AnnotationItem({
         <p
           data-testid="annotation-unavailable"
           role="status"
-          className="mt-2 rounded-md border border-[color:var(--app-border)] bg-[var(--app-control)] px-2 py-1 text-xs text-[var(--app-muted)]"
+          className="mt-2 flex items-start gap-1.5 rounded-lg border border-[color:var(--app-border)] bg-[var(--app-control)] px-2 py-1.5 text-xs text-[var(--app-muted)]"
         >
-          Location unavailable — the highlighted text could not be found in this document.
+          <Icon name="alert" size={13} className="mt-0.5 shrink-0" />
+          <span>Location unavailable — the highlighted text could not be found in this document.</span>
         </p>
       )}
 
@@ -103,20 +106,21 @@ function AnnotationItem({
             }
           }}
           placeholder="Add a note…"
-          className="w-full resize-y rounded-md border border-[color:var(--app-border)] bg-[var(--app-panel)] px-2 py-1 text-xs text-[var(--app-fg)] placeholder:text-[var(--app-muted)] focus:border-[color:var(--app-accent)] focus:outline-none"
+          className="lume-input w-full resize-y"
         />
       </label>
       <div className="mt-1.5 flex items-center gap-2">
-        <button
-          type="button"
+        <Button
           data-testid="annotation-save-note"
+          variant="primary"
+          size="sm"
+          icon="check"
           disabled={busy || !dirty}
           onClick={() => void run(() => onUpdate(annotation.id, { note: noteDraft }))}
-          className="rounded-md bg-[var(--app-accent)] px-2 py-1 text-xs font-semibold text-[var(--app-accent-fg)] transition-colors hover:bg-[var(--app-accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           Save note
-        </button>
-        <div className="ml-auto flex items-center gap-1" role="group" aria-label="Highlight color">
+        </Button>
+        <div className="ml-auto flex items-center gap-1.5" role="group" aria-label="Highlight color">
           {ANNOTATION_COLORS.map((color) => (
             <button
               key={color}
@@ -127,7 +131,7 @@ function AnnotationItem({
               title={`Set color ${color}`}
               disabled={busy}
               onClick={() => void run(() => onUpdate(annotation.id, { color }))}
-              className="h-4 w-4 rounded-full border-2 transition-transform hover:scale-110 disabled:cursor-not-allowed disabled:opacity-50"
+              className="h-5 w-5 rounded-full border-2 shadow-sm transition-transform hover:scale-110 disabled:cursor-not-allowed disabled:opacity-50"
               style={{
                 backgroundColor: ANNOTATION_COLOR_HEX[color],
                 borderColor: selectedColor === color ? 'var(--app-fg)' : 'transparent',
@@ -146,26 +150,27 @@ function AnnotationItem({
         >
           {formatAnnotationTimestamp(annotation.createdAt)}
         </time>
-        <div className="ml-auto flex items-center gap-1">
-          <button
-            type="button"
+        <div className="ml-auto flex items-center gap-1.5">
+          <Button
             data-testid="annotation-jump-button"
+            size="sm"
+            icon="jump"
             disabled={busy || unavailable}
             title={unavailable ? 'Location unavailable' : 'Jump to highlight'}
             onClick={() => onJump(annotation)}
-            className="rounded-md border border-[color:var(--app-border)] bg-[var(--app-control)] px-2 py-0.5 text-xs text-[var(--app-fg)] transition-colors hover:bg-[var(--app-control-hover)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             Jump
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             data-testid="annotation-delete-button"
+            variant="danger"
+            size="sm"
+            icon="trash"
             disabled={busy}
             onClick={() => void run(() => onDelete(annotation.id))}
-            className="rounded-md border border-[color:var(--app-border)] bg-[var(--app-control)] px-2 py-0.5 text-xs text-[var(--app-fg)] transition-colors hover:bg-[var(--app-control-hover)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             Delete
-          </button>
+          </Button>
         </div>
       </div>
     </li>
@@ -185,31 +190,34 @@ export function AnnotationsDrawer({
       id="annotations-drawer"
       data-testid="annotations-drawer"
       aria-label="Annotations"
-      className="absolute inset-y-0 right-0 z-20 flex w-80 flex-col border-l border-[color:var(--app-border)] bg-[var(--app-panel)] shadow-2xl"
+      className="absolute inset-y-0 right-0 z-20 flex w-80 flex-col border-l border-[color:var(--app-border)] bg-[var(--app-panel)] shadow-2xl shadow-black/20"
     >
       <div className="flex items-center justify-between border-b border-[color:var(--app-border)] px-3 py-2.5">
-        <h2 className="text-sm font-semibold tracking-wide text-[var(--app-fg)]">
+        <h2 className="lume-panel-title">
+          <Icon name="annotations" size={15} className="text-[var(--app-accent-text)]" />
           Annotations
-          <span className="ml-1.5 text-xs font-normal text-[var(--app-muted)]">
-            {annotations.length}
-          </span>
+          <span className="lume-badge">{annotations.length}</span>
         </h2>
-        <button
-          type="button"
+        <Button
           data-testid="annotations-close-button"
           aria-label="Close annotations"
+          title="Close"
+          variant="ghost"
+          size="iconSm"
+          icon="close"
           onClick={onClose}
-          className="rounded-md px-2 py-0.5 text-lg leading-none text-[var(--app-muted)] hover:bg-[var(--app-control)] hover:text-[var(--app-fg)]"
-        >
-          ×
-        </button>
+        />
       </div>
       {annotations.length === 0 ? (
-        <p data-testid="annotations-empty" className="p-4 text-sm text-[var(--app-muted)]">
-          No highlights yet. Select text in the book to add a highlight or note.
-        </p>
+        <div
+          data-testid="annotations-empty"
+          className="flex flex-col items-center gap-2 p-6 text-center text-sm text-[var(--app-muted)]"
+        >
+          <Icon name="annotations" size={24} className="text-[var(--app-border)]" />
+          <p>No highlights yet. Select text in the book to add a highlight or note.</p>
+        </div>
       ) : (
-        <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2">
+        <ul className="lume-scroll min-h-0 flex-1 space-y-2 overflow-y-auto p-2">
           {annotations.map((annotation) => (
             <AnnotationItem
               key={annotation.id}

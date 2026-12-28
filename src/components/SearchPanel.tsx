@@ -1,5 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent } from 'react';
 import type { InBookSearchResult } from '../lib/search';
+import { Button } from './Button';
+import { Icon } from './Icon';
 
 interface SearchPanelProps {
   query: string;
@@ -51,40 +53,45 @@ export function SearchPanel({
     <aside
       data-testid="search-panel"
       aria-label="Search in book"
-      className="absolute inset-y-0 right-0 z-20 flex w-80 flex-col border-l border-[color:var(--app-border)] bg-[var(--app-panel)] shadow-2xl"
+      className="absolute inset-y-0 right-0 z-20 flex w-80 flex-col border-l border-[color:var(--app-border)] bg-[var(--app-panel)] shadow-2xl shadow-black/20"
     >
       <div className="flex items-center justify-between border-b border-[color:var(--app-border)] px-3 py-2.5">
-        <h2 className="text-sm font-semibold tracking-wide text-[var(--app-fg)]">
+        <h2 className="lume-panel-title">
+          <Icon name="search" size={15} className="text-[var(--app-accent-text)]" />
           Search in Book
         </h2>
-        <button
-          type="button"
+        <Button
           data-testid="search-close-button"
           aria-label="Close search"
+          title="Close"
+          variant="ghost"
+          size="iconSm"
+          icon="close"
           onClick={onClose}
-          className="rounded-md px-2 py-0.5 text-lg leading-none text-[var(--app-muted)] hover:bg-[var(--app-control)] hover:text-[var(--app-fg)]"
-        >
-          ×
-        </button>
+        />
       </div>
 
       <div className="border-b border-[color:var(--app-border)] p-2">
-        <input
-          ref={inputRef}
-          type="search"
-          data-testid="inbook-search-input"
-          aria-label="Search text in book"
-          placeholder="Find in book"
-          value={query}
-          onChange={(event) => onQueryChange(event.target.value)}
-          onKeyDown={handleKeyDown}
-          className="w-full rounded-md border border-[color:var(--app-border)] bg-[var(--app-bg)] px-2.5 py-1.5 text-sm text-[var(--app-fg)] placeholder:text-[var(--app-muted)] focus:border-[color:var(--app-accent)] focus:outline-none"
-        />
+        <div className="lume-field">
+          <Icon name="search" size={14} className="lume-field-icon" />
+          <input
+            ref={inputRef}
+            type="search"
+            data-testid="inbook-search-input"
+            aria-label="Search text in book"
+            placeholder="Find in book"
+            value={query}
+            onChange={(event) => onQueryChange(event.target.value)}
+            onKeyDown={handleKeyDown}
+            className="lume-input"
+          />
+        </div>
         <div
           data-testid="inbook-search-status"
           role="status"
-          className="mt-2 px-1 text-xs text-[var(--app-muted)]"
+          className="mt-2 flex items-center gap-1.5 px-1 text-xs text-[var(--app-muted)]"
         >
+          {searching && <Icon name="search" size={12} />}
           {!trimmed
             ? 'Type to search this book'
             : searching
@@ -99,15 +106,16 @@ export function SearchPanel({
         <p
           role="alert"
           data-testid="inbook-search-error"
-          className="m-2 rounded-md border border-red-300 bg-red-50 px-2.5 py-2 text-xs text-red-800"
+          className="m-2 flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 px-2.5 py-2 text-xs text-red-800"
         >
+          <Icon name="alert" size={14} className="mt-0.5 shrink-0" />
           {error}
         </p>
       )}
 
       <ul
         data-testid="inbook-search-results"
-        className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2"
+        className="lume-scroll min-h-0 flex-1 space-y-1 overflow-y-auto p-2"
       >
         {results.map((result) => {
           const active = result.id === activeId;
@@ -120,10 +128,10 @@ export function SearchPanel({
                 data-result-label={result.label}
                 aria-current={active ? 'true' : undefined}
                 onClick={() => onSelect(result)}
-                className={`w-full rounded-md px-2 py-1.5 text-left text-sm leading-snug transition-colors ${
+                className={`w-full rounded-lg border px-2.5 py-2 text-left text-sm leading-snug transition-colors ${
                   active
-                    ? 'bg-[var(--app-accent-soft)] text-[var(--app-accent-text)]'
-                    : 'text-[var(--app-fg)] hover:bg-[var(--app-control)]'
+                    ? 'border-[color:var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent-text)]'
+                    : 'border-transparent text-[var(--app-fg)] hover:border-[color:var(--app-border)] hover:bg-[var(--app-control)]'
                 }`}
               >
                 <span className="mb-0.5 block truncate text-[11px] font-semibold tracking-wide text-[var(--app-muted)] uppercase">
