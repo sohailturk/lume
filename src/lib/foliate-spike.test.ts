@@ -29,8 +29,12 @@ describe('foliate-js spike artifacts', () => {
       'text-walker.js',
       'search.js',
       'tts.js',
+      'mobi.js',
+      'fb2.js',
+      'comic-book.js',
       'view.js',
       'vendor/zip.js',
+      'vendor/fflate.js',
     ]) {
       expect(existsSync(path.join(vendorDir, file)), file).toBe(true);
     }
@@ -58,8 +62,12 @@ describe('foliate-js spike artifacts', () => {
       'text-walker.js',
       'search.js',
       'tts.js',
+      'mobi.js',
+      'fb2.js',
+      'comic-book.js',
       'view.js',
       'vendor/zip.js',
+      'vendor/fflate.js',
     ];
     const importPattern = /(?:from\s+|import\s*\(\s*)['"]([^'"]+)['"]/g;
     for (const file of jsFiles) {
@@ -72,6 +80,10 @@ describe('foliate-js spike artifacts', () => {
       }
     }
     expect(read('src/vendor/foliate-js/view.js')).toContain('LUME PATCH');
+    expect(read('src/vendor/foliate-js/mobi.js')).toContain('DRM-protected books are not supported');
+    expect(read('src/vendor/foliate-js/view.js')).toContain('makeComicBook');
+    expect(read('src/vendor/foliate-js/view.js')).toContain('isMOBI');
+    expect(read('src/vendor/foliate-js/view.js')).toContain('makeFB2');
   });
 
   it('documents every required spike finding in docs/foliate-js-notes.md', () => {
@@ -101,6 +113,15 @@ describe('foliate-js spike artifacts', () => {
       'getCover()',
       'book.metadata',
       'DRM-free EPUBs only',
+      '## 11. Additional formats (Stage 7): MOBI, AZW3, FB2, CBZ, TXT',
+      'mobi.js',
+      'fb2.js',
+      'comic-book.js',
+      'vendor/fflate.js',
+      'DRM-protected books are not supported',
+      'PalmDOC encryption',
+      'CBZ',
+      'TXT',
     ];
     for (const needle of required) {
       expect(notes.includes(needle), `notes missing: ${needle}`).toBe(true);
