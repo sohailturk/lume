@@ -76,19 +76,47 @@ const fetchFile = async url => {
     return new File([await res.blob()], new URL(res.url).pathname)
 }
 
-// LUME PATCH (see PIN.txt / docs/foliate-js-notes.md): EPUB-only build.
-// Upstream also handles CBZ, FB2/FBZ, MOBI/KF8, PDF and unpacked directories;
-// those format adapters (and their vendor/pdfjs, vendor/fflate.js payloads)
-// are intentionally not vendored in Lume.
+// LUME PATCH (see PIN.txt / docs/foliate-js-notes.md): upstream makeBook()
+// with the PDF branch and unpacked-directory loader omitted. Lume does not
+// vendor pdf.js and does not open folders, so a directory throws instead.
+// CBZ, FB2/FBZ, MOBI/AZW3 (KF8) and EPUB branches match the pinned commit.
 export const makeBook = async file => {
     if (typeof file === 'string') file = await fetchFile(file)
     if (file.isDirectory)
         throw new UnsupportedTypeError('Directory books are not supported')
+    let book
     if (!file.size) throw new NotFoundError('File not found')
-    if (!await isZip(file)) throw new UnsupportedTypeError('File type not supported')
-    const loader = await makeZipLoader(file)
-    const { EPUB } = await import('./epub.js')
-    return new EPUB(loader).init()
+    else if (await isZip(file)) {
+        const loader = await makeZipLoader(file)
+        if (isCBZ(file)) {
+            const { makeComicBook } = await import('./comic-book.js')
+            book = makeComicBook(loader, file)
+        }
+        else if (isFBZ(file)) {
+            const { makeFB2 } = await import('./fb2.js')
+            const { entries } = loader
+            const entry = entries.find(entry => entry.filename.endsWith('.fb2'))
+            const blob = await loader.loadBlob((entry ?? entries[0]).filename)
+            book = await makeFB2(blob)
+        }
+        else {
+            const { EPUB } = await import('./epub.js')
+            book = await new EPUB(loader).init()
+        }
+    }
+    else {
+        const { isMOBI, MOBI } = await import('./mobi.js')
+        if (await isMOBI(file)) {
+            const fflate = await import('./vendor/fflate.js')
+            book = await new MOBI({ unzlib: fflate.unzlibSync }).open(file)
+        }
+        else if (isFB2(file)) {
+            const { makeFB2 } = await import('./fb2.js')
+            book = await makeFB2(file)
+        }
+    }
+    if (!book) throw new UnsupportedTypeError('File type not supported')
+    return book
 }
 
 class CursorAutohider {
