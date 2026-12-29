@@ -1336,172 +1336,171 @@ export default function Reader() {
       className="relative flex h-full flex-col overflow-hidden bg-[var(--app-bg)] text-[var(--app-fg)]"
     >
       {!topBarHidden && (
-      <header
-        id="reader-topbar"
-        data-testid="top-bar"
-        className="lume-topbar relative z-30 flex flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-[color:var(--app-border)] px-3 py-2"
-      >
-        <div className="flex items-center gap-2">
-          <LumeMark size={26} />
-          <span className="lume-wordmark">Lume</span>
-        </div>
+      <header id="reader-topbar" data-testid="top-bar" className="lume-topbar lume-header">
+        <div className="lume-header-row">
+          <div className="lume-header-group lume-header-brand">
+            <LumeMark size={26} />
+            <span className="lume-wordmark">Lume</span>
+          </div>
 
-        <Button
-          data-testid="library-button"
-          variant="ghost"
-          icon="library"
-          onClick={() => useLibraryStore.getState().setView('library')}
-        >
-          Library
-        </Button>
+          <div className="lume-header-group">
+            <Button
+              data-testid="library-button"
+              variant="ghost"
+              icon="library"
+              onClick={() => useLibraryStore.getState().setView('library')}
+            >
+              Library
+            </Button>
+          </div>
 
-        <span className="lume-book-pill max-w-[200px]" title={bookName ?? undefined}>
-          <Icon name="book" size={14} />
-          <span
-            data-testid="book-name"
-            className="truncate text-sm font-medium text-[var(--app-fg)]"
-          >
-            {bookName ?? 'No book open'}
+          <span className="lume-book-pill" title={bookName ?? undefined}>
+            <Icon name="book" size={14} />
+            <span
+              data-testid="book-name"
+              className="min-w-0 truncate text-sm font-medium text-[var(--app-fg)]"
+            >
+              {bookName ?? 'No book open'}
+            </span>
           </span>
-        </span>
 
-        <div className="flex items-center gap-1">
-          <Button
-            data-testid="toc-toggle-button"
-            aria-expanded={tocOpen}
-            aria-controls="toc-drawer"
-            disabled={!ready}
-            active={tocOpen}
-            icon="contents"
-            onClick={handleToggleToc}
-          >
-            Contents
-          </Button>
-          <Button
-            data-testid="annotations-toggle-button"
-            aria-expanded={annotationsOpen}
-            aria-controls="annotations-drawer"
-            disabled={!ready}
-            active={annotationsOpen}
-            icon="annotations"
-            onClick={handleToggleAnnotations}
-          >
-            Annotations
-            {annotations.length > 0 && (
-              <span className="lume-badge" data-testid="annotations-count">
-                {annotations.length}
+          <span className="lume-header-spacer" aria-hidden="true" />
+
+          <div className="lume-header-group lume-header-actions">
+            {exportStatus && (
+              <span
+                data-testid="export-status"
+                role="status"
+                className="lume-chip max-w-[200px] truncate"
+                title={exportStatus}
+              >
+                {exportStatus}
               </span>
             )}
-          </Button>
-          <Button
-            data-testid="search-toggle-button"
-            aria-expanded={searchOpen}
-            aria-controls="search-panel"
-            disabled={!ready}
-            active={searchOpen}
-            icon="search"
-            onClick={() => useReaderStore.getState().toggleSearch()}
-          >
-            Search
-          </Button>
-        </div>
-
-        <span className="lume-divider" aria-hidden="true" />
-
-        <div className="flex items-center gap-1">
-          <Button
-            data-testid="prev-page-button"
-            aria-label="Previous page"
-            title="Previous page (←)"
-            disabled={!ready}
-            icon="chevron-left"
-            onClick={handlePrevClick}
-          >
-            Prev
-          </Button>
-          <Button
-            data-testid="next-page-button"
-            aria-label="Next page"
-            title="Next page (→)"
-            disabled={!ready}
-            iconRight="chevron-right"
-            onClick={handleNextClick}
-          >
-            Next
-          </Button>
-          <Button
-            data-testid="mode-toggle-button"
-            data-mode={readingMode}
-            aria-pressed={readingMode === 'scroll'}
-            title="Switch between paginated and scrolled reading"
-            disabled={!ready}
-            active={readingMode === 'scroll'}
-            icon={readingMode === 'scroll' ? 'scroll' : 'book-open'}
-            onClick={handleToggleMode}
-          >
-            {modeLabel}
-          </Button>
-        </div>
-
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-x-1.5 gap-y-1.5">
-          {exportStatus && (
-            <span
-              data-testid="export-status"
-              role="status"
-              className="max-w-[220px] truncate rounded-md bg-[var(--app-control)] px-2 py-1 text-xs text-[var(--app-muted)]"
-              title={exportStatus}
-            >
-              {exportStatus}
+            <span data-testid="reader-progress" className="lume-chip font-semibold tabular-nums">
+              {Math.round(progress * 100)}%
             </span>
-          )}
-          <span
-            data-testid="reader-progress"
-            className="rounded-md bg-[var(--app-control)] px-2 py-1 text-xs font-semibold tabular-nums text-[var(--app-muted)]"
-          >
-            {Math.round(progress * 100)}%
-          </span>
-          <Button
-            data-testid="export-annotations-button"
-            disabled={!ready || annotations.length === 0 || exporting}
-            title={
-              annotations.length === 0
-                ? 'Add a highlight with a note to export'
-                : 'Export highlights and notes to Markdown'
-            }
-            icon="export"
-            onClick={() => {
-              void handleExportAnnotations();
-            }}
-          >
-            {exporting ? 'Exporting…' : 'Export'}
-          </Button>
-          <FullscreenButton />
-          <div className="relative">
             <Button
-              data-testid="settings-toggle-button"
-              aria-haspopup="dialog"
-              aria-expanded={settingsOpen}
-              active={settingsOpen}
-              icon="settings"
-              onClick={() => useReaderStore.getState().toggleSettings()}
+              data-testid="export-annotations-button"
+              disabled={!ready || annotations.length === 0 || exporting}
+              title={
+                annotations.length === 0
+                  ? 'Add a highlight with a note to export'
+                  : 'Export highlights and notes to Markdown'
+              }
+              icon="export"
+              onClick={() => {
+                void handleExportAnnotations();
+              }}
             >
-              Settings
+              {exporting ? 'Exporting…' : 'Export'}
             </Button>
-            {settingsOpen && (
-              <ReaderSettings onClose={() => useReaderStore.getState().setSettingsOpen(false)} />
-            )}
+            <FullscreenButton />
+            <div className="relative">
+              <Button
+                data-testid="settings-toggle-button"
+                aria-haspopup="dialog"
+                aria-expanded={settingsOpen}
+                active={settingsOpen}
+                icon="settings"
+                onClick={() => useReaderStore.getState().toggleSettings()}
+              >
+                Settings
+              </Button>
+              {settingsOpen && (
+                <ReaderSettings onClose={() => useReaderStore.getState().setSettingsOpen(false)} />
+              )}
+            </div>
+            <Button
+              data-testid="open-book-button"
+              variant="primary"
+              icon="folder-open"
+              onClick={() => {
+                void handleOpenClick();
+              }}
+            >
+              Open Book
+            </Button>
+            <HideTopBarButton controlsId="reader-topbar" />
           </div>
-          <Button
-            data-testid="open-book-button"
-            variant="primary"
-            icon="folder-open"
-            onClick={() => {
-              void handleOpenClick();
-            }}
-          >
-            Open Book
-          </Button>
-          <HideTopBarButton controlsId="reader-topbar" />
+        </div>
+
+        <div className="lume-header-toolbar">
+          <div className="lume-header-group">
+            <Button
+              data-testid="toc-toggle-button"
+              aria-expanded={tocOpen}
+              aria-controls="toc-drawer"
+              disabled={!ready}
+              active={tocOpen}
+              icon="contents"
+              onClick={handleToggleToc}
+            >
+              Contents
+            </Button>
+            <Button
+              data-testid="annotations-toggle-button"
+              aria-expanded={annotationsOpen}
+              aria-controls="annotations-drawer"
+              disabled={!ready}
+              active={annotationsOpen}
+              icon="annotations"
+              onClick={handleToggleAnnotations}
+            >
+              Annotations
+              {annotations.length > 0 && (
+                <span className="lume-badge" data-testid="annotations-count">
+                  {annotations.length}
+                </span>
+              )}
+            </Button>
+            <Button
+              data-testid="search-toggle-button"
+              aria-expanded={searchOpen}
+              aria-controls="search-panel"
+              disabled={!ready}
+              active={searchOpen}
+              icon="search"
+              onClick={() => useReaderStore.getState().toggleSearch()}
+            >
+              Search
+            </Button>
+          </div>
+
+          <div className="lume-header-group">
+            <Button
+              data-testid="prev-page-button"
+              aria-label="Previous page"
+              title="Previous page (←)"
+              disabled={!ready}
+              icon="chevron-left"
+              onClick={handlePrevClick}
+            >
+              Prev
+            </Button>
+            <Button
+              data-testid="next-page-button"
+              aria-label="Next page"
+              title="Next page (→)"
+              disabled={!ready}
+              iconRight="chevron-right"
+              onClick={handleNextClick}
+            >
+              Next
+            </Button>
+            <Button
+              data-testid="mode-toggle-button"
+              data-mode={readingMode}
+              aria-pressed={readingMode === 'scroll'}
+              title="Switch between paginated and scrolled reading"
+              disabled={!ready}
+              active={readingMode === 'scroll'}
+              icon={readingMode === 'scroll' ? 'scroll' : 'book-open'}
+              onClick={handleToggleMode}
+            >
+              {modeLabel}
+            </Button>
+          </div>
         </div>
       </header>
       )}

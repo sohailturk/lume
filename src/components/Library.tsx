@@ -180,54 +180,58 @@ export default function Library() {
       className="relative flex h-full flex-col overflow-hidden bg-[var(--app-bg)] text-[var(--app-fg)]"
     >
       {!topBarHidden && (
-      <header
-        id="library-topbar"
-        data-testid="top-bar"
-        className="lume-topbar relative z-30 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-[color:var(--app-border)] px-4 py-3"
-      >
-        <div className="flex items-center gap-2">
-          <LumeMark size={28} />
-          <span className="lume-wordmark">Lume</span>
-        </div>
-        <h1 className="text-2xl font-bold tracking-tight text-[var(--app-fg)]">Your Library</h1>
-        <div className="ml-auto flex items-center gap-2">
-          <div className="lume-field w-64 sm:w-80">
-            <Icon name="search" size={15} className="lume-field-icon" />
-            <input
-              ref={searchInputRef}
-              type="search"
-              data-testid="library-search-input"
-              aria-label="Search library"
-              placeholder="Search books, authors, annotations"
-              value={searchQuery}
-              onChange={(event) => {
-                void useLibraryStore.getState().runSearch(event.target.value);
-              }}
-              className="lume-input"
-            />
+      <header id="library-topbar" data-testid="top-bar" className="lume-topbar lume-header">
+        <div className="lume-header-row">
+          <div className="lume-header-group lume-header-brand">
+            <LumeMark size={26} />
+            <span className="lume-wordmark">Lume</span>
           </div>
-          {searchQuery && (
+          <span className="lume-divider" aria-hidden="true" />
+          <h1 className="shrink-0 text-2xl font-bold tracking-tight whitespace-nowrap text-[var(--app-fg)]">
+            Your Library
+          </h1>
+          <span className="lume-header-spacer" aria-hidden="true" />
+          <div className="lume-header-group lume-library-search">
+            <div className="lume-field min-w-0 flex-1">
+              <Icon name="search" size={15} className="lume-field-icon" />
+              <input
+                ref={searchInputRef}
+                type="search"
+                data-testid="library-search-input"
+                aria-label="Search library"
+                placeholder="Search books, authors, annotations"
+                value={searchQuery}
+                onChange={(event) => {
+                  void useLibraryStore.getState().runSearch(event.target.value);
+                }}
+                className="lume-input"
+              />
+            </div>
+            {searchQuery && (
+              <Button
+                data-testid="library-search-clear"
+                aria-label="Clear library search"
+                title="Clear search"
+                variant="ghost"
+                size="iconSm"
+                icon="close"
+                onClick={() => useLibraryStore.getState().clearSearch()}
+              />
+            )}
+          </div>
+          <div className="lume-header-group lume-header-actions">
+            <FullscreenButton />
             <Button
-              data-testid="library-search-clear"
-              aria-label="Clear library search"
-              title="Clear search"
-              variant="ghost"
-              size="iconSm"
-              icon="close"
-              onClick={() => useLibraryStore.getState().clearSearch()}
-            />
-          )}
+              data-testid="library-add-button"
+              variant="primary"
+              icon="book-plus"
+              onClick={handleAdd}
+            >
+              Add Book
+            </Button>
+            <HideTopBarButton controlsId="library-topbar" />
+          </div>
         </div>
-        <FullscreenButton />
-        <Button
-          data-testid="library-add-button"
-          variant="primary"
-          icon="book-plus"
-          onClick={handleAdd}
-        >
-          Add Book
-        </Button>
-        <HideTopBarButton controlsId="library-topbar" />
       </header>
       )}
       {topBarHidden && <ShowTopBarButton controlsId="library-topbar" />}
