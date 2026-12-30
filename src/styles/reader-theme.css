@@ -391,6 +391,20 @@ html[data-lume-reader='true'][data-theme='oled'] .shiki span {
 
 /* ---------- Markdown highlight range marks (Shadow DOM only) ---------- */
 
+/* ---------- TXT plain-text rendering (Shadow DOM only) ---------- */
+
+.lume-markdown.lume-plain-text .lume-plain-line {
+  margin: 0 0 0.25em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lume-markdown.lume-plain-text .lume-plain-blank {
+  min-height: 1.2em;
+}
+
+/* ---------- Markdown highlight range marks (Shadow DOM only) ---------- */
+
 .lume-markdown mark.lume-annotation-mark {
   color: inherit;
   border-radius: 2px;

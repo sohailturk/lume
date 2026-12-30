@@ -35,6 +35,7 @@ import {
   type MarkdownAnnotationLocation,
 } from '../lib/markdown-highlights';
 import { findTextMatches, type TextSearchMatch } from '../lib/search';
+import { plainTextLines } from '../lib/plain-text';
 
 export interface MarkdownLocation {
   index: number;
@@ -57,6 +58,11 @@ export interface MarkdownSurfaceHandle {
 
 interface ReaderSurfaceProps {
   html: string;
+  /**
+   * When provided, renders this as literal plain text (never HTML/Markdown):
+   * every line becomes a paragraph whose content is assigned with textContent.
+   */
+  plainText?: string | null;
   onLocation?: (location: MarkdownLocation) => void;
   initialProgress?: ReadingProgress | null;
   annotations?: Annotation[];
@@ -175,6 +181,7 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
   function ReaderSurface(
     {
       html,
+      plainText = null,
       onLocation,
       initialProgress,
       annotations,
@@ -664,10 +671,28 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
       scroller.dataset.mode = modeRef.current;
 
       const article = document.createElement('article');
-      article.className = 'lume-markdown';
       article.dataset.testid = 'markdown-content';
       article.setAttribute(MARKDOWN_ROOT_ATTR, 'true');
-      article.innerHTML = html;
+      if (plainText != null) {
+        // Plain text is safe by construction: only text nodes are created.
+        article.className = 'lume-markdown lume-plain-text';
+        article.dataset.renderMode = 'plain';
+        for (const line of plainTextLines(plainText)) {
+          const paragraph = document.createElement('p');
+          paragraph.className = 'lume-plain-line';
+          if (line.length === 0) {
+            paragraph.classList.add('lume-plain-blank');
+            paragraph.append(document.createElement('br'));
+          } else {
+            paragraph.textContent = line;
+          }
+          article.append(paragraph);
+        }
+      } else {
+        article.className = 'lume-markdown';
+        article.dataset.renderMode = 'html';
+        article.innerHTML = html;
+      }
 
       scroller.append(article);
       root.append(scroller);
@@ -738,6 +763,7 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
       };
     }, [
       html,
+      plainText,
       initialProgress,
       captureSelection,
       restorePosition,
@@ -750,7 +776,7 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
     // Re-apply highlights whenever annotations change or a new document is built.
     useLayoutEffect(() => {
       applyAnnotations();
-    }, [annotations, html, applyAnnotations]);
+    }, [annotations, html, plainText, applyAnnotations]);
 
     // Preferences apply live without rebuilding content or re-running Shiki.
     useLayoutEffect(() => {
@@ -763,7 +789,7 @@ export const ReaderSurface = forwardRef<MarkdownSurfaceHandle, ReaderSurfaceProp
       article.style.setProperty('--reader-max-width', `${maxWidth}px`);
       updateLayout();
       updateLocation();
-    }, [theme, fontFamily, fontSize, lineHeight, maxWidth, readingMode, html, updateLayout, updateLocation]);
+    }, [theme, fontFamily, fontSize, lineHeight, maxWidth, readingMode, html, plainText, updateLayout, updateLocation]);
 
     return <div ref={hostRef} data-testid="markdown-surface" />;
   },

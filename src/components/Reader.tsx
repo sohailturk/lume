@@ -54,7 +54,18 @@ import {
   resolveArrowAction,
 } from '../lib/navigation';
 import { formatOpenErrorDetail } from '../lib/open-error';
-import { createEpubFileFromPath, readMarkdownTextFromPath } from '../lib/reader-file';
+import {
+  createBookFileFromPath,
+  readMarkdownTextFromPath,
+  readPlainTextFromPath,
+} from '../lib/reader-file';
+import {
+  isSurfaceFormat,
+  supportsAnnotations,
+  supportsReflow,
+  supportsTextSearch,
+  supportsToc,
+} from '../lib/formats';
 import { shikiHighlighter } from '../lib/shiki';
 import {
   applyReaderStyle,
@@ -171,10 +182,15 @@ export default function Reader() {
 
   const annotations = useAnnotationsStore((state) => state.annotations);
   const ready = status === 'ready';
+  const canSearch = supportsTextSearch(format);
+  const canAnnotate = supportsAnnotations(format);
+  const canToc = supportsToc(format);
+  const canReflow = supportsReflow(format);
   const [markdownDoc, setMarkdownDoc] = useState<{
     html: string;
     headings: MarkdownHeading[];
     progress: ReadingProgress | null;
+    plainText?: string | null;
   } | null>(null);
   const [markdownResolved, setMarkdownResolved] = useState<Record<string, boolean>>({});
   const [selectionDraft, setSelectionDraftState] = useState<SelectionDraft | null>(null);
@@ -355,6 +371,7 @@ export default function Reader() {
 
   const syncEpubAnnotations = useCallback((view: FoliateView, reset = false) => {
     if (viewRef.current !== view) return;
+    if (!supportsAnnotations(useReaderStore.getState().format)) return;
     const current = useAnnotationsStore.getState().annotations;
     const rendered = renderedEpubAnnotationsRef.current;
     const wanted = new Map(current.map((annotation) => [annotation.id, annotation]));
@@ -408,7 +425,7 @@ export default function Reader() {
   const dismissSelection = useCallback(() => {
     clearSelectionHideTimer();
     setSelectionDraft(null);
-    if (useReaderStore.getState().format === 'md') {
+    if (isSurfaceFormat(useReaderStore.getState().format)) {
       window.getSelection()?.removeAllRanges();
     } else {
       viewRef.current?.deselect();
@@ -443,7 +460,7 @@ export default function Reader() {
 
   const handleJumpAnnotation = useCallback(
     (annotation: Annotation) => {
-      if (useReaderStore.getState().format === 'md') {
+      if (isSurfaceFormat(useReaderStore.getState().format)) {
         const jumped = markdownRef.current?.scrollToAnnotation(annotation.id) ?? false;
         if (!jumped) {
           useReaderStore
@@ -482,7 +499,7 @@ export default function Reader() {
   const handleSearchSelect = useCallback(
     (result: InBookSearchResult) => {
       setActiveSearchId(result.id);
-      if (useReaderStore.getState().format === 'md') {
+      if (isSurfaceFormat(useReaderStore.getState().format)) {
         if (typeof result.start !== 'number' || typeof result.end !== 'number') return;
         const jumped = markdownRef.current?.scrollToTextMatch(result.start, result.end) ?? false;
         if (!jumped) {
@@ -524,7 +541,8 @@ export default function Reader() {
 
   const isAnnotationUnavailable = useCallback(
     (annotation: Annotation) => {
-      if (format === 'md') return markdownResolved[annotation.id] === false;
+      if (!supportsAnnotations(format)) return true;
+      if (isSurfaceFormat(format)) return markdownResolved[annotation.id] === false;
       const view = viewRef.current;
       if (!view) return false;
       try {
@@ -559,7 +577,7 @@ export default function Reader() {
     }
 
     let groups: ExportGroup[];
-    if (currentFormat === 'md') {
+    if (isSurfaceFormat(currentFormat)) {
       const locations = markdownRef.current?.getAnnotationLocations() ?? {};
       const items: LocatedAnnotation[] = current.map((annotation, index) => {
         const location = locations[annotation.id];
@@ -683,7 +701,7 @@ export default function Reader() {
   }, []);
 
   const goNext = useCallback(() => {
-    if (useReaderStore.getState().format === 'md') {
+    if (isSurfaceFormat(useReaderStore.getState().format)) {
       markdownRef.current?.nextPage();
       return;
     }
@@ -700,7 +718,7 @@ export default function Reader() {
   }, [queueNavigation]);
 
   const goPrev = useCallback(() => {
-    if (useReaderStore.getState().format === 'md') {
+    if (isSurfaceFormat(useReaderStore.getState().format)) {
       markdownRef.current?.prevPage();
       return;
     }
@@ -731,7 +749,7 @@ export default function Reader() {
     });
     const canNavigate =
       viewRef.current !== null ||
-      (useReaderStore.getState().format === 'md' && markdownRef.current !== null);
+      (isSurfaceFormat(useReaderStore.getState().format) && markdownRef.current !== null);
     if (!action || !canNavigate) return;
     event.preventDefault();
     if (action === 'next') goNext();
@@ -807,12 +825,18 @@ export default function Reader() {
         const preferences = usePreferencesStore.getState();
         if (!preferences.hydrated) await preferences.hydrate();
 
-        if (format === 'md') {
-          const source = await readMarkdownTextFromPath(path);
+        if (isSurfaceFormat(format)) {
+          const source =
+            format === 'txt'
+              ? await readPlainTextFromPath(path)
+              : await readMarkdownTextFromPath(path);
           if (token !== openTokenRef.current) return;
-          const rendered = await renderMarkdown(source, {
-            resolveImageSrc: createMarkdownImageResolver(path),
-          });
+          const rendered =
+            format === 'md'
+              ? await renderMarkdown(source, {
+                  resolveImageSrc: createMarkdownImageResolver(path),
+                })
+              : { html: '', headings: [] as MarkdownHeading[] };
           if (token !== openTokenRef.current) return;
           const savedBook = await saveBookToLibrary({
             path,
@@ -829,19 +853,20 @@ export default function Reader() {
             html: rendered.html,
             headings: rendered.headings,
             progress: savedProgress,
+            plainText: format === 'txt' ? source : null,
           });
           bookReadyRef.current = true;
           useReaderStore.getState().succeedOpen({
             path,
             name,
-            toc: headingsToToc(rendered.headings),
+            toc: format === 'md' ? headingsToToc(rendered.headings) : [],
             format,
           });
           focusViewport();
           return;
         }
 
-        const file = await createEpubFileFromPath(path);
+        const file = await createBookFileFromPath(path, format);
         const book = await makeBook(file);
         if (token !== openTokenRef.current) {
           book.destroy?.();
@@ -875,6 +900,8 @@ export default function Reader() {
 
         let initDone = false;
         const enhancedIndices = new Set<number>();
+        const fixedLayout = format === 'cbz';
+        const annotationsEnabled = supportsAnnotations(format);
 
         // Apply the saved CFI only after View.init() finished and the target
         // section was enhanced, so the CFI resolves against the same DOM it
@@ -889,6 +916,18 @@ export default function Reader() {
             resolved = view.resolveNavigation(pending.cfi);
           } catch (error) {
             console.warn('Could not resolve saved CFI', error);
+          }
+
+          if (fixedLayout) {
+            // Fixed-layout renderers expose at most the currently rendered
+            // frames (without section indexes), so restore by page index.
+            pendingRestoreRef.current = null;
+            if (resolved && typeof resolved.index === 'number' && resolved.index > 0) {
+              await view.goTo(resolved.index);
+            } else if (!resolved && pending.percent > 0) {
+              await view.goToFraction(pending.percent);
+            }
+            return;
           }
 
           if (!resolved || typeof resolved.index !== 'number' || resolved.index < 0) {
@@ -935,14 +974,19 @@ export default function Reader() {
             handleShortcutKeyEvent(keyEvent);
           };
           doc.addEventListener('keydown', onDocumentKeyDown);
-          const onSelection = () => captureEpubSelection(doc, index);
-          doc.addEventListener('selectionchange', onSelection);
-          doc.addEventListener('mouseup', onSelection);
-          doc.addEventListener('keyup', onSelection);
+          if (annotationsEnabled) {
+            const onSelection = () => captureEpubSelection(doc, index);
+            doc.addEventListener('selectionchange', onSelection);
+            doc.addEventListener('mouseup', onSelection);
+            doc.addEventListener('keyup', onSelection);
+          }
           // Apply theme tokens and the reader stylesheet synchronously so the
           // chapter never flashes unstyled content.
           applyReaderStyle(doc, usePreferencesStore.getState(), resolveAssetUrl);
-          void enhanceCodeBlocks(doc, shikiHighlighter, cache, index)
+          void (fixedLayout
+            ? Promise.resolve()
+            : enhanceCodeBlocks(doc, shikiHighlighter, cache, index)
+          )
             .then(async () => {
               // Wait for the bundled fonts so the paginator can re-measure.
               try {
@@ -954,7 +998,7 @@ export default function Reader() {
                 enhancedIndices.add(index);
                 renderRenderer(view);
                 // Re-anchor highlights after Shiki replaced code block DOM.
-                syncEpubAnnotations(view, true);
+                if (annotationsEnabled) syncEpubAnnotations(view, true);
                 await maybeRestore();
               }
             })
@@ -987,7 +1031,7 @@ export default function Reader() {
         });
         view.addEventListener('create-overlay', () => {
           if (token !== openTokenRef.current || viewRef.current !== view) return;
-          syncEpubAnnotations(view, true);
+          if (annotationsEnabled) syncEpubAnnotations(view, true);
         });
         view.addEventListener('relocate', (event) => {
           const detail = event.detail;
@@ -1012,8 +1056,13 @@ export default function Reader() {
         }
 
         const mode = usePreferencesStore.getState().readingMode;
-        view.renderer.setAttribute('flow', mode === 'scroll' ? 'scrolled' : 'paginated');
-        view.renderer.setAttribute('max-inline-size', `${usePreferencesStore.getState().maxWidth}px`);
+        if (!fixedLayout) {
+          view.renderer.setAttribute('flow', mode === 'scroll' ? 'scrolled' : 'paginated');
+          view.renderer.setAttribute(
+            'max-inline-size',
+            `${usePreferencesStore.getState().maxWidth}px`,
+          );
+        }
 
         // Restore is applied after code enhancement (see maybeRestore).
         pendingRestoreRef.current = savedProgress?.cfi
@@ -1083,7 +1132,7 @@ export default function Reader() {
   const handleTocSelect = useCallback(
     (href: string) => {
       useReaderStore.getState().setTocOpen(false);
-      if (useReaderStore.getState().format === 'md') {
+      if (isSurfaceFormat(useReaderStore.getState().format)) {
         const raw = href.startsWith('#') ? href.slice(1) : href;
         let id = raw;
         try {
@@ -1122,6 +1171,7 @@ export default function Reader() {
   );
 
   const handleToggleMode = useCallback(() => {
+    if (!supportsReflow(useReaderStore.getState().format)) return;
     const preferences = usePreferencesStore.getState();
     const next = preferences.readingMode === 'paginated' ? 'scroll' : 'paginated';
     preferences.setPreference('readingMode', next);
@@ -1166,7 +1216,7 @@ export default function Reader() {
   // Keep EPUB overlays in sync when highlights are created, recolored or deleted.
   useEffect(() => {
     const view = viewRef.current;
-    if (!view) return;
+    if (!view || !supportsAnnotations(useReaderStore.getState().format)) return;
     syncEpubAnnotations(view);
   }, [annotations, status, syncEpubAnnotations]);
 
@@ -1188,10 +1238,9 @@ export default function Reader() {
       .getState()
       .annotations.find((entry) => entry.id === pendingAnnotationId);
     if (!annotation) return;
-    const surfaceReady =
-      useReaderStore.getState().format === 'md'
-        ? markdownRef.current !== null
-        : viewRef.current !== null;
+    const surfaceReady = isSurfaceFormat(useReaderStore.getState().format)
+      ? markdownRef.current !== null
+      : viewRef.current !== null;
     if (!surfaceReady) return;
     useLibraryStore.getState().consumePendingAnnotation();
     handleJumpAnnotation(annotation);
@@ -1228,13 +1277,20 @@ export default function Reader() {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const run = async () => {
       try {
-        if (useReaderStore.getState().format === 'md') {
+        if (!supportsTextSearch(useReaderStore.getState().format)) {
+          setSearchResults([]);
+          setSearchSearching(false);
+          return;
+        }
+        if (isSurfaceFormat(useReaderStore.getState().format)) {
           const matches = markdownRef.current?.searchText(trimmed) ?? [];
           if (requestId !== searchRequestRef.current || controller.signal.aborted) return;
+          const label =
+            useReaderStore.getState().format === 'md' ? 'Markdown' : 'Text';
           setSearchResults(
             matches.map((match, index) => ({
-              id: `md-${match.start}-${match.end}-${index}`,
-              label: 'Markdown',
+              id: `surface-${match.start}-${match.end}-${index}`,
+              label,
               pre: match.excerpt.pre,
               match: match.excerpt.match,
               post: match.excerpt.post,
@@ -1294,6 +1350,7 @@ export default function Reader() {
   useEffect(() => {
     const view = viewRef.current;
     if (!view?.renderer) return;
+    if (view.isFixedLayout || !supportsReflow(useReaderStore.getState().format)) return;
     view.renderer.setAttribute('flow', readingMode === 'scroll' ? 'scrolled' : 'paginated');
   }, [readingMode, status]);
 
@@ -1319,6 +1376,7 @@ export default function Reader() {
     for (const { doc } of contents) {
       applyTypography(doc, { fontFamily, fontSize, lineHeight });
     }
+    if (view.isFixedLayout) return;
     const widthValue = `${maxWidth}px`;
     if (renderer.getAttribute('max-inline-size') !== widthValue) {
       renderer.setAttribute('max-inline-size', widthValue);
@@ -1380,6 +1438,7 @@ export default function Reader() {
             <span data-testid="reader-progress" className="lume-chip font-semibold tabular-nums">
               {Math.round(progress * 100)}%
             </span>
+            {canAnnotate && (
             <Button
               data-testid="export-annotations-button"
               disabled={!ready || annotations.length === 0 || exporting}
@@ -1395,6 +1454,7 @@ export default function Reader() {
             >
               {exporting ? 'Exporting…' : 'Export'}
             </Button>
+            )}
             <FullscreenButton />
             <div className="relative">
               <Button
@@ -1427,44 +1487,50 @@ export default function Reader() {
 
         <div className="lume-header-toolbar">
           <div className="lume-header-group">
-            <Button
-              data-testid="toc-toggle-button"
-              aria-expanded={tocOpen}
-              aria-controls="toc-drawer"
-              disabled={!ready}
-              active={tocOpen}
-              icon="contents"
-              onClick={handleToggleToc}
-            >
-              Contents
-            </Button>
-            <Button
-              data-testid="annotations-toggle-button"
-              aria-expanded={annotationsOpen}
-              aria-controls="annotations-drawer"
-              disabled={!ready}
-              active={annotationsOpen}
-              icon="annotations"
-              onClick={handleToggleAnnotations}
-            >
-              Annotations
-              {annotations.length > 0 && (
-                <span className="lume-badge" data-testid="annotations-count">
-                  {annotations.length}
-                </span>
-              )}
-            </Button>
-            <Button
-              data-testid="search-toggle-button"
-              aria-expanded={searchOpen}
-              aria-controls="search-panel"
-              disabled={!ready}
-              active={searchOpen}
-              icon="search"
-              onClick={() => useReaderStore.getState().toggleSearch()}
-            >
-              Search
-            </Button>
+            {canToc && (
+              <Button
+                data-testid="toc-toggle-button"
+                aria-expanded={tocOpen}
+                aria-controls="toc-drawer"
+                disabled={!ready}
+                active={tocOpen}
+                icon="contents"
+                onClick={handleToggleToc}
+              >
+                Contents
+              </Button>
+            )}
+            {canAnnotate && (
+              <Button
+                data-testid="annotations-toggle-button"
+                aria-expanded={annotationsOpen}
+                aria-controls="annotations-drawer"
+                disabled={!ready}
+                active={annotationsOpen}
+                icon="annotations"
+                onClick={handleToggleAnnotations}
+              >
+                Annotations
+                {annotations.length > 0 && (
+                  <span className="lume-badge" data-testid="annotations-count">
+                    {annotations.length}
+                  </span>
+                )}
+              </Button>
+            )}
+            {canSearch && (
+              <Button
+                data-testid="search-toggle-button"
+                aria-expanded={searchOpen}
+                aria-controls="search-panel"
+                disabled={!ready}
+                active={searchOpen}
+                icon="search"
+                onClick={() => useReaderStore.getState().toggleSearch()}
+              >
+                Search
+              </Button>
+            )}
           </div>
 
           <div className="lume-header-group">
@@ -1488,18 +1554,20 @@ export default function Reader() {
             >
               Next
             </Button>
-            <Button
-              data-testid="mode-toggle-button"
-              data-mode={readingMode}
-              aria-pressed={readingMode === 'scroll'}
-              title="Switch between paginated and scrolled reading"
-              disabled={!ready}
-              active={readingMode === 'scroll'}
-              icon={readingMode === 'scroll' ? 'scroll' : 'book-open'}
-              onClick={handleToggleMode}
-            >
-              {modeLabel}
-            </Button>
+            {canReflow && (
+              <Button
+                data-testid="mode-toggle-button"
+                data-mode={readingMode}
+                aria-pressed={readingMode === 'scroll'}
+                title="Switch between paginated and scrolled reading"
+                disabled={!ready}
+                active={readingMode === 'scroll'}
+                icon={readingMode === 'scroll' ? 'scroll' : 'book-open'}
+                onClick={handleToggleMode}
+              >
+                {modeLabel}
+              </Button>
+            )}
           </div>
         </div>
       </header>
@@ -1512,7 +1580,7 @@ export default function Reader() {
         hidden
       />
       <div className="relative flex min-h-0 flex-1">
-        {tocOpen && ready && (
+        {tocOpen && ready && canToc && (
           <TocDrawer
             toc={toc}
             activeLabel={tocLabel}
@@ -1535,6 +1603,7 @@ export default function Reader() {
             <ReaderSurface
               ref={markdownRef}
               html={markdownDoc.html}
+              plainText={markdownDoc.plainText ?? null}
               initialProgress={markdownDoc.progress}
               annotations={annotations}
               onLocation={handleMarkdownLocation}
@@ -1557,12 +1626,12 @@ export default function Reader() {
                 <h1 className="text-2xl font-bold tracking-tight text-[var(--app-fg)]">
                   {status === 'error'
                     ? 'Book could not be opened'
-                    : 'Open an EPUB or Markdown file to start reading'}
+                    : 'Open an EPUB, Markdown, or other book file to start reading'}
                 </h1>
                 <p className="mt-2 text-sm text-[var(--app-muted)]">
                   {status === 'error'
-                    ? 'Try another file. Only DRM-free EPUB books and Markdown files are supported.'
-                    : 'Pick an .epub or .md file from your computer. Page turning, a table of contents, and reading modes are ready when you are.'}
+                    ? 'Try another file. Only DRM-free EPUB, MOBI, AZW3, FB2, CBZ, TXT and Markdown files are supported.'
+                    : 'Pick an EPUB, MOBI, AZW3, FB2, CBZ, TXT or Markdown file from your computer. Page turning, search, highlights, and reading modes are ready when you are.'}
                 </p>
                 <Button
                   data-testid="empty-open-button"
@@ -1594,7 +1663,7 @@ export default function Reader() {
           )}
         </section>
 
-        {searchOpen && ready && (
+        {searchOpen && ready && canSearch && (
           <SearchPanel
             query={searchQuery}
             onQueryChange={(query) => {
@@ -1613,7 +1682,7 @@ export default function Reader() {
           />
         )}
 
-        {annotationsOpen && ready && (
+        {annotationsOpen && ready && canAnnotate && (
           <AnnotationsDrawer
             annotations={annotations}
             isUnavailable={isAnnotationUnavailable}
@@ -1625,7 +1694,7 @@ export default function Reader() {
         )}
       </div>
 
-      {selectionDraft && (
+      {selectionDraft && canAnnotate && (
         <HighlightToolbar
           draft={selectionDraft}
           onCreate={handleCreateHighlight}
