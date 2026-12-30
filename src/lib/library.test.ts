@@ -6,6 +6,7 @@ import {
   coverFileName,
   fallbackTitleFromPath,
   firstMarkdownH1,
+  firstPlainTextLine,
   generateUuidV4,
   metaText,
   relinkBookPath,
@@ -55,16 +56,52 @@ describe('library metadata helpers', () => {
     );
   });
 
-  it('resolves author only for EPUB and empty for Markdown', () => {
+  it('takes the TXT title from the first non-empty line and ignores its markup', () => {
+    expect(firstPlainTextLine('\n  \n  My Plain Title  \nBody')).toBe('My Plain Title');
+    expect(firstPlainTextLine('<h1>Not a heading</h1>\nBody')).toBe('<h1>Not a heading</h1>');
+    expect(firstPlainTextLine('   \n\n')).toBeNull();
+    expect(
+      resolveBookTitle({ filePath: 'C:/books/a.txt', format: 'txt', markdownSource: '\n# Not MD\nText' }),
+    ).toBe('# Not MD');
+    expect(
+      resolveBookTitle({ filePath: 'C:/books/blank.txt', format: 'txt', markdownSource: '  \n' }),
+    ).toBe('blank');
+  });
+
+  it('uses metadata titles for foliate formats and filename for CBZ', () => {
+    expect(
+      resolveBookTitle({ filePath: 'C:/books/a.mobi', format: 'mobi', epubTitle: 'MOBI Title' }),
+    ).toBe('MOBI Title');
+    expect(
+      resolveBookTitle({ filePath: 'C:/books/a.fb2', format: 'fb2', epubTitle: { en: 'FB2 Title' } }),
+    ).toBe('FB2 Title');
+    expect(
+      resolveBookTitle({ filePath: 'C:/books/a.azw3', format: 'azw3' }),
+    ).toBe('a');
+    // comic-book.js puts the archive filename (including extension) in metadata.
+    expect(
+      resolveBookTitle({ filePath: 'C:/books/My Comic.cbz', format: 'cbz', epubTitle: 'My Comic.cbz' }),
+    ).toBe('My Comic');
+  });
+
+  it('resolves author for EPUB, MOBI, AZW3 and FB2, and empty otherwise', () => {
     expect(resolveBookAuthor('epub', { name: 'Ada Lovelace' })).toBe('Ada Lovelace');
     expect(resolveBookAuthor('epub', undefined)).toBe('');
+    expect(resolveBookAuthor('mobi', { name: 'MOBI Author' })).toBe('MOBI Author');
+    expect(resolveBookAuthor('azw3', [{ name: 'A' }, { name: 'B' }])).toBe('A, B');
+    expect(resolveBookAuthor('fb2', [{ name: 'FB2 Author' }])).toBe('FB2 Author');
     expect(resolveBookAuthor('md', 'Ignored')).toBe('');
+    expect(resolveBookAuthor('txt', 'Ignored')).toBe('');
+    expect(resolveBookAuthor('cbz', 'Ignored')).toBe('');
   });
 
   it('names cover files by media type and book id', () => {
     expect(coverExtensionFor('image/jpeg')).toBe('jpg');
     expect(coverExtensionFor('image/png; charset=binary')).toBe('png');
     expect(coverExtensionFor('image/webp')).toBe('webp');
+    expect(coverExtensionFor('image/bmp')).toBe('bmp');
+    expect(coverExtensionFor('image/avif')).toBe('avif');
+    expect(coverExtensionFor('image/jxl')).toBe('jxl');
     expect(coverExtensionFor('application/octet-stream')).toBe('jpg');
     expect(coverFileName('1234-abc_XY', 'image/png')).toBe('cover-1234-abc_XY.png');
     expect(coverFileName('../../evil', 'image/png')).toBe('cover-evil.png');

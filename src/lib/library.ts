@@ -1,4 +1,5 @@
-import type { Book, BookFormat } from '../types';
+﻿import type { Book, BookFormat } from '../types';
+import { supportsAuthor, supportsCover } from './formats';
 
 /** A library row plus whether its file still exists on disk. */
 export interface LibraryBook extends Book {
@@ -49,6 +50,15 @@ export function firstMarkdownH1(source: string): string | null {
   return title ? title : null;
 }
 
+/** First non-empty line of a plain-text file, trimmed and length-capped. */
+export function firstPlainTextLine(source: string): string | null {
+  for (const line of source.split(/\r\n?|\n/)) {
+    const trimmed = line.trim();
+    if (trimmed) return trimmed.slice(0, 200);
+  }
+  return null;
+}
+
 export function resolveBookTitle(input: {
   filePath: string;
   format: BookFormat;
@@ -58,13 +68,22 @@ export function resolveBookTitle(input: {
   if (input.format === 'md') {
     return firstMarkdownH1(input.markdownSource ?? '') || fallbackTitleFromPath(input.filePath);
   }
+  if (input.format === 'txt') {
+    return firstPlainTextLine(input.markdownSource ?? '') || fallbackTitleFromPath(input.filePath);
+  }
+  if (input.format === 'cbz') {
+    // comic-book.js reports the archive filename (with extension) as the title.
+    return fallbackTitleFromPath(input.filePath);
+  }
   return metaText(input.epubTitle) || fallbackTitleFromPath(input.filePath);
 }
 
 export function resolveBookAuthor(format: BookFormat, epubAuthor?: unknown): string {
-  if (format !== 'epub') return '';
+  if (!supportsAuthor(format)) return '';
   return metaText(epubAuthor);
 }
+
+export { supportsCover };
 
 const COVER_EXTENSIONS: Record<string, string> = {
   'image/jpeg': 'jpg',
@@ -73,6 +92,9 @@ const COVER_EXTENSIONS: Record<string, string> = {
   'image/webp': 'webp',
   'image/gif': 'gif',
   'image/svg+xml': 'svg',
+  'image/bmp': 'bmp',
+  'image/avif': 'avif',
+  'image/jxl': 'jxl',
 };
 
 export function coverExtensionFor(mediaType: string | undefined): string {

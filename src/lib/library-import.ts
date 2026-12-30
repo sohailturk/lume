@@ -5,6 +5,7 @@ import {
   generateUuidV4,
   resolveBookAuthor,
   resolveBookTitle,
+  supportsCover,
   type LibraryBook,
 } from './library';
 
@@ -36,8 +37,9 @@ interface BookInput {
 
 /**
  * Imports a book into the library (or updates the existing row for the same
- * file path) and marks it as opened. EPUB metadata and cover come from
- * foliate-js; Markdown title comes from the first H1.
+ * file path) and marks it as opened. Metadata and covers come from foliate-js
+ * for EPUB, MOBI, AZW3, FB2 and CBZ; Markdown title comes from the first H1
+ * and TXT title from the first non-empty line.
  */
 export async function registerBookInLibrary(args: RegisterBookArgs): Promise<LibraryBook> {
   const id = generateUuidV4();
@@ -53,7 +55,7 @@ export async function registerBookInLibrary(args: RegisterBookArgs): Promise<Lib
   const author = resolveBookAuthor(args.format, metadata.author);
 
   let coverPath: string | null = null;
-  if (args.format === 'epub' && args.epubBook?.getCover) {
+  if (supportsCover(args.format) && args.epubBook?.getCover) {
     try {
       const cover = await args.epubBook.getCover();
       if (cover && cover.size > 0) {

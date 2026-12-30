@@ -80,6 +80,53 @@ describe('registerBookInLibrary', () => {
     expect(invokeMock.mock.calls.some(([command]) => command === 'save_cover')).toBe(false);
   });
 
+  it('imports MOBI, AZW3, FB2 and CBZ with foliate metadata and covers', async () => {
+    for (const format of ['mobi', 'azw3', 'fb2', 'cbz'] as const) {
+      invokeMock.mockClear();
+      const book = {
+        metadata: {
+          title: format === 'cbz' ? 'Comic.cbz' : `${format.toUpperCase()} Title`,
+          // CBZ gets its title from the archive filename, not metadata.
+          author: format === 'cbz' ? undefined : { name: 'Format Author' },
+        },
+        getCover: async () => ({
+          size: 3,
+          type: 'image/jpeg',
+          arrayBuffer: async () => new Uint8Array([7, 8, 9]).buffer,
+        }),
+      };
+      const result = await registerBookInLibrary({
+        path: `C:/books/file.${format}`,
+        format,
+        epubBook: book,
+        now: '2026-01-03T00:00:00.000Z',
+      });
+      expect(result.title, format).toBe(
+        format === 'cbz' ? 'file' : `${format.toUpperCase()} Title`,
+      );
+      expect(result.author, format).toBe(format === 'cbz' ? '' : 'Format Author');
+      expect(result.format, format).toBe(format);
+      expect(result.coverPath, format).toBe(`C:/data/covers/cover-${result.id}.jpg`);
+      expect(
+        invokeMock.mock.calls.some(([command]) => command === 'save_cover'),
+        format,
+      ).toBe(true);
+    }
+  });
+
+  it('imports TXT with the first non-empty line as title, no author and no cover', async () => {
+    const result = await registerBookInLibrary({
+      path: 'C:/books/plain.txt',
+      format: 'txt',
+      markdownSource: '\n\n  Plain Text Title  \nBody <b>literal</b>',
+      now: '2026-01-04T00:00:00.000Z',
+    });
+    expect(result.title).toBe('Plain Text Title');
+    expect(result.author).toBe('');
+    expect(result.coverPath).toBeNull();
+    expect(invokeMock.mock.calls.some(([command]) => command === 'save_cover')).toBe(false);
+  });
+
   it('falls back to the file name and still imports when cover extraction fails', async () => {
     const book = {
       metadata: {},
