@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import type { LibraryBook } from '../lib/library';
+import { formatBadge } from '../lib/formats';
 import { hasSearchResults } from '../lib/library-search';
 import { useChromeStore } from '../stores/chrome';
 import { useLibraryStore } from '../stores/library';
@@ -17,7 +18,7 @@ import {
 
 function BookCard({ book, progress }: { book: LibraryBook; progress: number }) {
   const percent = Math.round(Math.min(1, Math.max(0, progress)) * 100);
-  const badge = book.format === 'epub' ? 'EPUB' : 'MD';
+  const badge = formatBadge(book.format);
   const coverSrc = book.coverPath ? convertFileSrc(book.coverPath) : null;
   const initial = (book.title.trim()[0] ?? '?').toUpperCase();
 
@@ -309,7 +310,7 @@ export default function Library() {
                           </span>
                         </span>
                         <span className="rounded-md border border-[color:var(--app-border)] bg-[var(--app-control)] px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[var(--app-muted)]">
-                          {book.format === 'epub' ? 'EPUB' : 'MD'}
+                          {formatBadge(book.format)}
                         </span>
                         <Icon name="chevron-right" size={15} className="text-[var(--app-muted)]" />
                       </button>
@@ -383,7 +384,7 @@ export default function Library() {
             </div>
             <p className="text-base font-semibold text-[var(--app-fg)]">No books yet</p>
             <p className="mt-2 text-sm text-[var(--app-muted)]">
-              Add an EPUB or Markdown file to start your library.
+              Add an EPUB, MOBI, AZW3, FB2, CBZ, TXT or Markdown file to start your library.
             </p>
             <Button
               data-testid="library-empty-add-button"
