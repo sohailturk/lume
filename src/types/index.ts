@@ -1,4 +1,4 @@
-export type BookFormat = 'epub' | 'md';
+export type BookFormat = 'epub' | 'md' | 'mobi' | 'azw3' | 'fb2' | 'cbz' | 'txt';
 
 export interface Book {
   id: string;                 // UUID v4

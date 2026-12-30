@@ -59,7 +59,7 @@ describe('shared reader types', () => {
       quote: 'Python Example',
     };
 
-    // @ts-expect-error BookFormat is limited to 'epub' | 'md'
+    // @ts-expect-error BookFormat is limited to supported reader formats
     const badFormat: BookFormat = 'pdf';
     // @ts-expect-error readingMode is limited to 'paginated' | 'scroll'
     const badMode: ReaderPreferences['readingMode'] = 'continuous';
