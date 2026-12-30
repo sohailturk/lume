@@ -13,7 +13,7 @@ describe('Book file picker', () => {
     openMock.mockReset();
   });
 
-  it('opens a single-file dialog accepting .epub and .md files', async () => {
+  it('opens a single-file dialog accepting every supported book format', async () => {
     openMock.mockResolvedValue('C:\\books\\sample-code.epub');
     const result = await pickBookFile();
     expect(result).toBe('C:\\books\\sample-code.epub');
@@ -22,10 +22,18 @@ describe('Book file picker', () => {
       title: 'Open Book',
       multiple: false,
       directory: false,
-      filters: [{ name: 'EPUB and Markdown', extensions: ['epub', 'md'] }],
+      filters: [
+        {
+          name: 'Books',
+          extensions: ['epub', 'md', 'mobi', 'azw3', 'fb2', 'cbz', 'txt'],
+        },
+      ],
     });
     expect(BOOK_DIALOG_FILTERS).toEqual([
-      { name: 'EPUB and Markdown', extensions: ['epub', 'md'] },
+      {
+        name: 'Books',
+        extensions: ['epub', 'md', 'mobi', 'azw3', 'fb2', 'cbz', 'txt'],
+      },
     ]);
   });
 

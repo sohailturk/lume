@@ -34,7 +34,24 @@ export function fileNameFromPath(filePath: string): string {
   return parts[parts.length - 1] || filePath;
 }
 
-/** Markdown files open in the Markdown surface; everything else is EPUB. */
+/** Maps a book file extension (case-insensitive) to its reader format. */
 export function bookFormatFromPath(filePath: string): BookFormat {
-  return /\.md$/i.test(filePath) ? 'md' : 'epub';
+  const match = filePath.match(/\.([A-Za-z0-9]+)$/);
+  const extension = match?.[1]?.toLowerCase() ?? '';
+  switch (extension) {
+    case 'md':
+      return 'md';
+    case 'mobi':
+      return 'mobi';
+    case 'azw3':
+      return 'azw3';
+    case 'fb2':
+      return 'fb2';
+    case 'cbz':
+      return 'cbz';
+    case 'txt':
+      return 'txt';
+    default:
+      return 'epub';
+  }
 }

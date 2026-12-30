@@ -58,9 +58,19 @@ describe('fileNameFromPath', () => {
 });
 
 describe('bookFormatFromPath', () => {
-  it('recognizes .md files case-insensitively and treats .epub as EPUB', () => {
+  it('maps every supported extension case-insensitively to its format', () => {
     expect(bookFormatFromPath('C:\\books\\sample-technical.md')).toBe('md');
     expect(bookFormatFromPath('C:\\books\\NOTES.MD')).toBe('md');
     expect(bookFormatFromPath('C:\\books\\sample-code.epub')).toBe('epub');
+    expect(bookFormatFromPath('C:\\books\\BOOK.MOBI')).toBe('mobi');
+    expect(bookFormatFromPath('C:\\books\\book.azw3')).toBe('azw3');
+    expect(bookFormatFromPath('C:\\books\\novel.fb2')).toBe('fb2');
+    expect(bookFormatFromPath('C:\\books\\comic.cbz')).toBe('cbz');
+    expect(bookFormatFromPath('C:\\books\\notes.TXT')).toBe('txt');
+  });
+
+  it('keeps the EPUB default for unknown extensions', () => {
+    expect(bookFormatFromPath('C:\\books\\unknown.pdf')).toBe('epub');
+    expect(bookFormatFromPath('C:\\books\\no-extension')).toBe('epub');
   });
 });
