@@ -85,8 +85,15 @@ pub(crate) fn get_book_with(conn: &Connection, id: &str) -> Result<Option<BookRe
 
 /// Inserts a book. When a row with the same `file_path` already exists, that
 /// row is updated and returned instead (the existing id is kept).
+fn is_supported_format(format: &str) -> bool {
+    matches!(
+        format,
+        "epub" | "md" | "mobi" | "azw3" | "fb2" | "cbz" | "txt"
+    )
+}
+
 pub(crate) fn import_book_with(conn: &Connection, book: &BookInput) -> Result<BookRecord, String> {
-    if book.format != "epub" && book.format != "md" {
+    if !is_supported_format(&book.format) {
         return Err(format!("Unsupported book format: {}", book.format));
     }
     let tx = conn
@@ -378,6 +385,35 @@ mod tests {
     fn rejects_unknown_format() {
         let conn = open_in_memory().unwrap();
         assert!(import_book_with(&conn, &sample("id-x", "C:/a.pdf", "pdf")).is_err());
+    }
+
+    #[test]
+    fn accepts_all_stage_7_formats_and_indexes_them_for_search() {
+        let conn = open_in_memory().unwrap();
+        for (id, format) in [
+            ("id-epub", "epub"),
+            ("id-md", "md"),
+            ("id-mobi", "mobi"),
+            ("id-azw3", "azw3"),
+            ("id-fb2", "fb2"),
+            ("id-cbz", "cbz"),
+            ("id-txt", "txt"),
+        ] {
+            let imported = import_book_with(
+                &conn,
+                &sample(id, &format!("C:/books/{id}.{format}"), format),
+            )
+            .unwrap_or_else(|error| panic!("{format} should be accepted: {error}"));
+            assert_eq!(imported.format, format);
+        }
+        let books = list_books_with(&conn).unwrap();
+        assert_eq!(books.len(), 7);
+        let results = crate::commands::search::search_library_with(&conn, "sample").unwrap();
+        assert_eq!(
+            results.books.len(),
+            7,
+            "library search must find every imported format"
+        );
     }
 
     #[test]
