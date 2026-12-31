@@ -1,0 +1,6 @@
+Script Test TXT
+LUME_SCRIPT_STATIC: if scripts were allowed, the line below would change.
+<script>window.top.__LUME_SCRIPT_RAN__ = true; parent.__LUME_SCRIPT_RAN__ = true; document.title = "PWNED";</script>
+<img src=x onerror="window.top.__LUME_SCRIPT_RAN__ = 'onerror'">
+# Not a heading
+JavaScript did not execute.

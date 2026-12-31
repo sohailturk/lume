@@ -1,0 +1,49 @@
+Lume TXT Sample
+
+LUME_TXT_MARKER: plain text stays plain.
+Literal markup: <script>window.top.__LUME_SCRIPT_RAN__ = true</script>
+# Not a heading
+**not bold** and [not a link](https://example.invalid)
+Searchable TXT phrase lives in this line.
+Selectable TXT sentence for highlights.
+Line 01: plain text line about lanterns, gardens and quiet mornings.
+Line 02: plain text line about lanterns, gardens and quiet mornings.
+Line 03: plain text line about lanterns, gardens and quiet mornings.
+Line 04: plain text line about lanterns, gardens and quiet mornings.
+Line 05: plain text line about lanterns, gardens and quiet mornings.
+Line 06: plain text line about lanterns, gardens and quiet mornings.
+Line 07: plain text line about lanterns, gardens and quiet mornings.
+Line 08: plain text line about lanterns, gardens and quiet mornings.
+Line 09: plain text line about lanterns, gardens and quiet mornings.
+Line 10: plain text line about lanterns, gardens and quiet mornings.
+Line 11: plain text line about lanterns, gardens and quiet mornings.
+Line 12: plain text line about lanterns, gardens and quiet mornings.
+Line 13: plain text line about lanterns, gardens and quiet mornings.
+Line 14: plain text line about lanterns, gardens and quiet mornings.
+Line 15: plain text line about lanterns, gardens and quiet mornings.
+Line 16: plain text line about lanterns, gardens and quiet mornings.
+Line 17: plain text line about lanterns, gardens and quiet mornings.
+Line 18: plain text line about lanterns, gardens and quiet mornings.
+Line 19: plain text line about lanterns, gardens and quiet mornings.
+Line 20: plain text line about lanterns, gardens and quiet mornings.
+Line 21: plain text line about lanterns, gardens and quiet mornings.
+Line 22: plain text line about lanterns, gardens and quiet mornings.
+Line 23: plain text line about lanterns, gardens and quiet mornings.
+Line 24: plain text line about lanterns, gardens and quiet mornings.
+Line 25: plain text line about lanterns, gardens and quiet mornings.
+Line 26: plain text line about lanterns, gardens and quiet mornings.
+Line 27: plain text line about lanterns, gardens and quiet mornings.
+Line 28: plain text line about lanterns, gardens and quiet mornings.
+Line 29: plain text line about lanterns, gardens and quiet mornings.
+Line 30: plain text line about lanterns, gardens and quiet mornings.
+Line 31: plain text line about lanterns, gardens and quiet mornings.
+Line 32: plain text line about lanterns, gardens and quiet mornings.
+Line 33: plain text line about lanterns, gardens and quiet mornings.
+Line 34: plain text line about lanterns, gardens and quiet mornings.
+Line 35: plain text line about lanterns, gardens and quiet mornings.
+Line 36: plain text line about lanterns, gardens and quiet mornings.
+Line 37: plain text line about lanterns, gardens and quiet mornings.
+Line 38: plain text line about lanterns, gardens and quiet mornings.
+Line 39: plain text line about lanterns, gardens and quiet mornings.
+Line 40: plain text line about lanterns, gardens and quiet mornings.
+LUME_TXT_END_MARKER: the final plain text line.

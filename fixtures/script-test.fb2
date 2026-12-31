@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+  <description>
+    <title-info>
+      <genre>prose</genre>
+      <author><first-name>Lume</first-name><last-name>Fixtures</last-name></author>
+      <book-title>Script Test FB2</book-title>
+      <lang>en</lang>
+    </title-info>
+    <document-info><id>urn:uuid:6c5d4e3f-2a1b-4c0d-9e8f-7a6b5c4d3e2f</id><version>1.0</version><date value="2026-01-01">2026-01-01</date></document-info>
+  </description>
+  <body>
+    <section><title><p>FB2 Script Test</p></title><p>LUME_SCRIPT_STATIC: if scripts were allowed, the paragraph below would be replaced.</p><p id="script-target" onclick="window.top.__LUME_SCRIPT_RAN__ = 'onclick'">JavaScript did not execute.</p><script>window.top.__LUME_SCRIPT_RAN__ = true;
+    try { window.parent.__LUME_SCRIPT_RAN__ = true; } catch (error) {}
+    document.title = 'PWNED';
+    document.addEventListener('DOMContentLoaded', function () {
+      var target = document.getElementById('script-target');
+      if (target) target.textContent = 'SCRIPT EXECUTED';
+    });</script></section>
+  </body>
+</FictionBook>
