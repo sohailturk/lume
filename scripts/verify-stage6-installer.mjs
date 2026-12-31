@@ -512,7 +512,7 @@ try {
   }
 
   const db = readDb();
-  assert(db.userVersion === 3, `user_version should be 3, got ${db.userVersion}`);
+  assert(db.userVersion === 4, `user_version should be 4, got ${db.userVersion}`);
   assert(db.books.length === 2, `expected 2 books, got ${db.books.length}`);
   const epubBook = db.books.find((book) => book.format === 'epub');
   const mdBook = db.books.find((book) => book.format === 'md');

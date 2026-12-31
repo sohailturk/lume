@@ -390,7 +390,7 @@ try {
 
   // Inspect the SQLite annotations table directly.
   const stored = readAnnotations();
-  assert(stored.version === 3, `user_version should be 3 after Migration 3, got ${stored.version}`);
+  assert(stored.version === 4, `user_version should be 4 after Migration 4, got ${stored.version}`);
   assert(
     JSON.stringify(stored.columns) ===
       JSON.stringify(['id', 'book_id', 'anchor', 'selected_text', 'note', 'color', 'created_at']),
@@ -405,7 +405,7 @@ try {
   const mdAnchor = JSON.parse(mdRow.anchor);
   assert(mdAnchor.exact === mdNeedle && typeof mdAnchor.prefix === 'string' && typeof mdAnchor.suffix === 'string', 'Markdown anchor is not a text quote');
   assert(mdRow.note === 'Markdown restart note' && mdRow.color === 'blue', 'Markdown row content wrong');
-  console.log('PASS stage5-db: annotations table holds EPUB CFI + Markdown text-quote rows after quit (user_version=3)');
+  console.log('PASS stage5-db: annotations table holds EPUB CFI + Markdown text-quote rows after quit (user_version=4)');
 
   // Run 2: a brand-new process restores highlights, notes and rendering.
   const second = await launch();
