@@ -54,7 +54,29 @@ INSERT INTO annotations_fts (selected_text, note, annotation_id, book_id)
   SELECT selected_text, note, id, book_id FROM annotations;
 "#;
 
-pub const MIGRATIONS: &[&str] = &[MIGRATION_1, MIGRATION_2, MIGRATION_3];
+// Rebuilds `books` without the original format CHECK constraint so the new
+// formats (MOBI, AZW3, FB2, CBZ, TXT) can be stored. `migrate()` backs up the
+// database file and disables `PRAGMA foreign_keys` outside this transaction
+// before running this migration, then checks `PRAGMA foreign_key_check`.
+// Old migrations are intentionally left untouched.
+pub const MIGRATION_4: &str = r#"
+CREATE TABLE books_new (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  author TEXT NOT NULL DEFAULT '',
+  file_path TEXT NOT NULL,
+  format TEXT NOT NULL,
+  cover_path TEXT,
+  added_at TEXT NOT NULL,
+  last_opened_at TEXT
+);
+INSERT INTO books_new (id, title, author, file_path, format, cover_path, added_at, last_opened_at)
+  SELECT id, title, author, file_path, format, cover_path, added_at, last_opened_at FROM books;
+DROP TABLE books;
+ALTER TABLE books_new RENAME TO books;
+"#;
+
+pub const MIGRATIONS: &[&str] = &[MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4];
 
 /// Number of schema versions defined. Equals `PRAGMA user_version` after
 /// `migrate()` completes.
