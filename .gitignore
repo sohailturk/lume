@@ -11,6 +11,7 @@ src-tauri/gen/schemas/
 
 # Markdown documentation and notes
 *.md
+!/README.md
 
 # Agent instructions and local AI tooling
 AGENTS.md
