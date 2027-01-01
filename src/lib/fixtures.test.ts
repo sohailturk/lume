@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   BlobReader,
+  BlobWriter,
   TextWriter,
   ZipReader,
   configure,
@@ -34,6 +35,23 @@ describe('fixtures', () => {
       'large.epub',
       'corrupt.epub',
       'images/sample-diagram.png',
+      'sample.mobi',
+      'sample.azw3',
+      'sample.fb2',
+      'sample.cbz',
+      'sample.txt',
+      'script-test.mobi',
+      'script-test.azw3',
+      'script-test.fb2',
+      'script-test.cbz',
+      'script-test.txt',
+      'drm.mobi',
+      'drm.azw3',
+      'corrupt.mobi',
+      'corrupt.azw3',
+      'corrupt.fb2',
+      'corrupt.cbz',
+      'corrupt.txt',
     ]) {
       expect(existsSync(fixture(name)), name).toBe(true);
       expect(statSync(fixture(name)).size, name).toBeGreaterThan(0);
@@ -112,6 +130,107 @@ describe('fixtures', () => {
     const looksLikeZip = bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
     expect(looksLikeZip).toBe(false);
     expect(bytes.toString('utf8')).toMatch(/not an EPUB/i);
+  });
+
+  it('sample.mobi and sample.azw3 are DRM-free PDB books with markers, metadata and a cover', () => {
+    const mobi = readFileSync(fixture('sample.mobi'));
+    const azw3 = readFileSync(fixture('sample.azw3'));
+    for (const [name, bytes, version] of [
+      ['sample.mobi', mobi, 6],
+      ['sample.azw3', azw3, 8],
+    ] as const) {
+      expect(bytes.subarray(60, 68).toString('latin1'), name).toBe('BOOKMOBI');
+      const recordStart = bytes.readUInt32BE(78);
+      const record0 = bytes.subarray(recordStart);
+      expect(record0.readUInt16BE(12), `${name} encryption must be 0`).toBe(0);
+      expect(record0.subarray(16, 20).toString('latin1'), name).toBe('MOBI');
+      expect(record0.readUInt32BE(36), `${name} MOBI version`).toBe(version);
+      expect(bytes.toString('latin1'), name).toMatch(/EXTH/);
+    }
+    expect(mobi.toString('latin1')).toContain('LUME_MOBI_CH1_MARKER');
+    expect(mobi.toString('latin1')).toContain('LUME_MOBI_CH2_MARKER');
+    expect(mobi.toString('latin1')).toContain('Searchable MOBI phrase');
+    expect(mobi.toString('latin1')).not.toContain('Malformed');
+    const coverStart = mobi.readUInt32BE(78 + 2 * 8);
+    expect([...mobi.subarray(coverStart, coverStart + 8)]).toEqual([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
+    expect(azw3.toString('latin1')).toContain('LUME_AZW3_CH1_MARKER');
+    expect(azw3.toString('latin1')).toContain('LUME_AZW3_CH2_MARKER');
+    expect(azw3.toString('latin1')).toContain('Searchable AZW3 phrase');
+    expect(azw3.toString('latin1')).toContain('INDX');
+  });
+
+  it('drm.mobi and drm.azw3 declare non-zero PalmDOC encryption', () => {
+    for (const name of ['drm.mobi', 'drm.azw3']) {
+      const bytes = readFileSync(fixture(name));
+      expect(bytes.subarray(60, 68).toString('latin1'), name).toBe('BOOKMOBI');
+      const recordStart = bytes.readUInt32BE(78);
+      expect(bytes.readUInt16BE(recordStart + 12), `${name} encryption`).toBe(2);
+    }
+  });
+
+  it('sample.fb2 has metadata, two sections, a binary cover and markers', () => {
+    const fb2 = readFileSync(fixture('sample.fb2'), 'utf8');
+    expect(fb2).toContain('<FictionBook');
+    expect(fb2).toContain('<book-title>Lume FB2 Sample</book-title>');
+    expect(fb2).toContain('<first-name>FB2</first-name><last-name>Author</last-name>');
+    expect(fb2).toContain('LUME_FB2_CH1_MARKER');
+    expect(fb2).toContain('LUME_FB2_CH2_MARKER');
+    expect(fb2).toContain('Searchable FB2 phrase');
+    expect(fb2).toContain('<coverpage><image l:href="#cover.png"/></coverpage>');
+    expect(fb2).toMatch(/<binary id="cover.png" content-type="image\/png">iVBOR/);
+  });
+
+  it('sample.cbz is a zip of three numbered PNG pages in order', async () => {
+    expect(readFileSync(fixture('sample.cbz')).subarray(0, 2).toString('latin1')).toBe('PK');
+    const entries = await readZip('sample.cbz');
+    const names = [...entries.keys()].filter((name) => name.endsWith('.png')).sort();
+    expect(names).toEqual(['01-page.png', '02-page.png', '03-page.png']);
+    const first = (await entries.get('01-page.png')!.getData(new BlobWriter('image/png'))) as Blob;
+    const firstBytes = Buffer.from(await first.arrayBuffer());
+    expect([...firstBytes.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    expect(firstBytes.readUInt32BE(16)).toBe(300);
+    const third = (await entries.get('03-page.png')!.getData(new BlobWriter('image/png'))) as Blob;
+    expect(Buffer.from(await third.arrayBuffer()).readUInt32BE(16)).toBe(380);
+  });
+
+  it('sample.txt is plain text with literal markup and markers', () => {
+    const txt = readFileSync(fixture('sample.txt'), 'utf8');
+    expect(txt.split('\n')[0]).toBe('Lume TXT Sample');
+    expect(txt).toContain('LUME_TXT_MARKER');
+    expect(txt).toContain('<script>window.top.__LUME_SCRIPT_RAN__ = true</script>');
+    expect(txt).toContain('# Not a heading');
+    expect(txt).toContain('Searchable TXT phrase');
+    expect(txt).toContain('LUME_TXT_END_MARKER');
+  });
+
+  it('script-test fixtures carry scripts/handlers that must not execute', async () => {
+    for (const name of ['script-test.mobi', 'script-test.azw3', 'script-test.fb2']) {
+      const text = readFileSync(fixture(name)).toString('latin1');
+      expect(text, name).toContain('__LUME_SCRIPT_RAN__');
+      expect(text, name).toContain('LUME_SCRIPT_STATIC');
+    }
+    const cbzEntries = await readZip('script-test.cbz');
+    const svg = await entryText(cbzEntries.get('01-page.svg')!);
+    expect(svg).toContain('__LUME_SCRIPT_RAN__');
+    expect(svg).toContain('onload=');
+    const html = await entryText(cbzEntries.get('evil.html')!);
+    expect(html).toContain('<script>');
+    const txt = readFileSync(fixture('script-test.txt'), 'utf8');
+    expect(txt).toContain('<script>');
+    expect(txt).toContain('onerror=');
+    expect(txt).toContain('LUME_SCRIPT_STATIC');
+  });
+
+  it('corrupt fixtures are invalid for their formats', () => {
+    for (const name of ['corrupt.mobi', 'corrupt.azw3', 'corrupt.cbz']) {
+      const bytes = readFileSync(fixture(name));
+      expect(bytes.subarray(60, 68).toString('latin1'), name).not.toBe('BOOKMOBI');
+      expect(bytes.subarray(0, 2).toString('latin1'), name).not.toBe('PK');
+    }
+    expect(readFileSync(fixture('corrupt.fb2'), 'utf8')).not.toContain('<FictionBook');
+    expect(readFileSync(fixture('corrupt.txt')).includes(0x00)).toBe(true);
   });
 
   it('sample-technical.md has H1-H3 headings, Python/Rust/unknown fences, and a local image', () => {

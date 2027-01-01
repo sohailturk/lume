@@ -462,6 +462,506 @@ The image below is loaded from the fixtures directory:
 - The image lives at \`fixtures/images/sample-diagram.png\`.
 `;
 
+// ---------- Stage 7 formats: MOBI, AZW3 (KF8), FB2, CBZ, TXT ----------
+
+function buildPdb(records, name) {
+  const header = Buffer.alloc(78);
+  header.write(String(name).slice(0, 31), 0, 'ascii');
+  header.write('BOOK', 60, 'ascii');
+  header.write('MOBI', 64, 'ascii');
+  header.writeUInt16BE(records.length, 76);
+  const table = Buffer.alloc(records.length * 8);
+  let offset = 78 + records.length * 8;
+  records.forEach((record, index) => {
+    table.writeUInt32BE(offset, index * 8);
+    offset += record.length;
+  });
+  return Buffer.concat([header, table, ...records]);
+}
+
+function buildExth(records) {
+  const parts = records.map((record) => {
+    const body = Buffer.isBuffer(record.data) ? record.data : Buffer.from(String(record.data), 'utf8');
+    const entry = Buffer.alloc(8 + body.length);
+    entry.writeUInt32BE(record.type, 0);
+    entry.writeUInt32BE(8 + body.length, 4);
+    body.copy(entry, 8);
+    return entry;
+  });
+  const total = 12 + parts.reduce((sum, part) => sum + part.length, 0);
+  const head = Buffer.alloc(12);
+  head.write('EXTH', 0, 'ascii');
+  head.writeUInt32BE(total, 4);
+  head.writeUInt32BE(records.length, 8);
+  return Buffer.concat([head, ...parts]);
+}
+
+function buildMobiRecord0({
+  title = '',
+  author = '',
+  version,
+  headerLength,
+  textLength,
+  numTextRecords,
+  encryption = 0,
+  resourceStart = 0,
+  indx = 0xffffffff,
+  exthRecords = null,
+  kf8 = null,
+}) {
+  const titleBuf = Buffer.from(title, 'utf8');
+  const exthBuf = exthRecords ? buildExth(exthRecords) : Buffer.alloc(0);
+  const titleOffset = 16 + headerLength + exthBuf.length;
+  const buf = Buffer.alloc(titleOffset + titleBuf.length);
+  // PalmDOC header
+  buf.writeUInt16BE(1, 0); // compression: none
+  buf.writeUInt32BE(textLength, 4);
+  buf.writeUInt16BE(numTextRecords, 8);
+  buf.writeUInt16BE(4096, 10);
+  buf.writeUInt16BE(encryption, 12);
+  // MOBI header
+  buf.write('MOBI', 16, 'ascii');
+  buf.writeUInt32BE(headerLength, 20);
+  buf.writeUInt32BE(2, 24);
+  buf.writeUInt32BE(65001, 28); // UTF-8
+  buf.writeUInt32BE(424242, 32);
+  buf.writeUInt32BE(version, 36);
+  buf.writeUInt32BE(titleOffset, 84);
+  buf.writeUInt32BE(titleBuf.length, 88);
+  buf.writeUInt8(9, 95); // locale language: English
+  buf.writeUInt32BE(resourceStart, 108);
+  if (exthBuf.length > 0) buf.writeUInt32BE(0x40, 128);
+  buf.writeUInt32BE(0, 240); // trailing flags
+  buf.writeUInt32BE(indx, 244);
+  if (kf8) {
+    buf.writeUInt32BE(kf8.fdst ?? 0xffffffff, 192);
+    buf.writeUInt32BE(kf8.numFdst ?? 0, 196);
+    buf.writeUInt32BE(kf8.frag ?? 0xffffffff, 248);
+    buf.writeUInt32BE(kf8.skel ?? 0xffffffff, 252);
+    buf.writeUInt32BE(kf8.guide ?? 0xffffffff, 260);
+  }
+  exthBuf.copy(buf, 16 + headerLength);
+  titleBuf.copy(buf, titleOffset);
+  return buf;
+}
+
+const COVER_PNG = createPng(80, 120);
+
+function buildMobi6({ title, author = '', text, coverPng = null }) {
+  const textBuf = Buffer.from(text, 'utf8');
+  const resources = coverPng ? [coverPng] : [];
+  const exthRecords = [
+    { type: 503, data: title },
+    { type: 524, data: 'en' },
+  ];
+  if (author) exthRecords.push({ type: 100, data: author });
+  if (coverPng) {
+    const zero = Buffer.alloc(4);
+    exthRecords.push({ type: 201, data: zero }, { type: 202, data: zero });
+  }
+  const header = buildMobiRecord0({
+    title,
+    author,
+    version: 6,
+    headerLength: 232,
+    textLength: textBuf.length,
+    numTextRecords: 1,
+    resourceStart: 2,
+    exthRecords,
+  });
+  return buildPdb([header, textBuf, ...resources], title);
+}
+
+const MOBI_TOC_WIDTH = 10;
+
+/** Builds MOBI6 text with a TOC page whose filepos links point at each section heading. */
+function buildMobi6TocText(chapters) {
+  const tokens = chapters.map((_, index) => `FP${String(index).padStart(8, '0')}`);
+  const toc = `<html><head><title>Contents</title></head><body><guide><reference type="toc" title="Contents" filepos="0000000000"/></guide><h1>Contents</h1>${chapters
+    .map((chapter, index) => `<p><a filepos="${tokens[index]}">${chapter.label}</a></p>`)
+    .join('')}</body></html>`;
+  const sections = chapters.map(
+    (chapter, index) =>
+      `${index === 0 ? '' : '<mbp:pagebreak/>'}<h1 id="mobi-ch${index + 1}">${chapter.label}</h1>${chapter.body}`,
+  );
+  let full = toc + sections.join('');
+  chapters.forEach((chapter, index) => {
+    const target = full.indexOf(`<h1 id="mobi-ch${index + 1}"`);
+    if (target < 0) throw new Error(`MOBI chapter ${index + 1} heading missing`);
+    const filepos = String(target).padStart(MOBI_TOC_WIDTH, '0');
+    full = full.replace(tokens[index], filepos);
+  });
+  return full;
+}
+
+function makeSampleMobi() {
+  return buildMobi6({
+    title: 'Lume MOBI Sample',
+    author: 'MOBI Author',
+    coverPng: COVER_PNG,
+    text: buildMobi6TocText([
+      {
+        label: 'Chapter 1: MOBI Start',
+        body: '  <p>LUME_MOBI_CH1_MARKER: this MOBI file has two chapters, a cover and a TOC.</p>\n  <p>Selectable MOBI sentence for highlights.</p>',
+      },
+      {
+        label: 'Chapter 2: MOBI End',
+        body: '  <p>LUME_MOBI_CH2_MARKER: Searchable MOBI phrase lives in this chapter.</p>\n  <p>The end of the MOBI sample.</p>',
+      },
+    ]),
+  });
+}
+
+const SCRIPT_PAYLOAD = `window.top.__LUME_SCRIPT_RAN__ = true;
+    try { window.parent.__LUME_SCRIPT_RAN__ = true; } catch (error) {}
+    document.title = 'PWNED';
+    document.addEventListener('DOMContentLoaded', function () {
+      var target = document.getElementById('script-target');
+      if (target) target.textContent = 'SCRIPT EXECUTED';
+    });`;
+
+function makeScriptMobi() {
+  const text = buildMobi6TocText([
+    {
+      label: 'MOBI Script Test',
+      body: `  <p>LUME_SCRIPT_STATIC: if scripts were allowed, the paragraph below would be replaced.</p>
+  <p id="script-target">JavaScript did not execute.</p>
+  <script>${SCRIPT_PAYLOAD.replace(/</g, '<').replace(/&/g, '&amp;')}</script>`,
+    },
+    {
+      label: 'Second Page',
+      body: '  <p>LUME_SCRIPT_SECOND: no script runs here either.</p>',
+    },
+  ]);
+  return buildMobi6({
+    title: 'Script Test MOBI',
+    author: 'Lume Fixtures',
+    text,
+  });
+}
+
+function buildDrmMobi({ version, title }) {
+  const header = buildMobiRecord0({
+    title,
+    version,
+    headerLength: version >= 8 ? 264 : 232,
+    textLength: 0,
+    numTextRecords: 0,
+    encryption: 2,
+  });
+  return buildPdb([header], title);
+}
+
+function vli(value) {
+  const bytes = [];
+  let rest = value;
+  do {
+    bytes.unshift(rest & 0x7f);
+    rest >>>= 7;
+  } while (rest > 0);
+  bytes[bytes.length - 1] |= 0x80;
+  return bytes;
+}
+
+function buildIndxHeaderRecord({ tagTable, numControlBytes, numRecords, numCncx = 0 }) {
+  const length = 64;
+  const tagxLength = 12 + tagTable.length * 4;
+  const buf = Buffer.alloc(length + tagxLength);
+  buf.write('INDX', 0, 'ascii');
+  buf.writeUInt32BE(length, 4);
+  buf.writeUInt32BE(1, 8);
+  buf.writeUInt32BE(numRecords, 24);
+  buf.writeUInt32BE(65001, 28);
+  buf.writeUInt32BE(numCncx, 52);
+  buf.write('TAGX', length, 'ascii');
+  buf.writeUInt32BE(tagxLength, length + 4);
+  buf.writeUInt32BE(numControlBytes, length + 8);
+  tagTable.forEach(([tag, numValues, mask, end], index) => {
+    const offset = length + 12 + index * 4;
+    buf.writeUInt8(tag, offset);
+    buf.writeUInt8(numValues, offset + 1);
+    buf.writeUInt8(mask, offset + 2);
+    buf.writeUInt8(end, offset + 3);
+  });
+  return buf;
+}
+
+function buildIndxDataRecord(entries) {
+  const headerSize = 56;
+  const idxt = headerSize;
+  const entryStart = idxt + 4 + entries.length * 2;
+  const encoded = entries.map((entry) => {
+    const name = Buffer.from(entry.name, 'utf8');
+    return Buffer.concat([
+      Buffer.from([name.length]),
+      name,
+      Buffer.from(entry.controlBytes),
+      ...entry.values.map((value) => Buffer.from(vli(value))),
+    ]);
+  });
+  const offsets = [];
+  let cursor = entryStart;
+  for (const entry of encoded) {
+    offsets.push(cursor);
+    cursor += entry.length;
+  }
+  const buf = Buffer.alloc(cursor);
+  buf.write('INDX', 0, 'ascii');
+  buf.writeUInt32BE(idxt, 20);
+  buf.writeUInt32BE(entries.length, 24);
+  buf.write('IDXT', idxt, 'ascii');
+  offsets.forEach((offset, index) => buf.writeUInt16BE(offset, idxt + 4 + index * 2));
+  encoded.forEach((entry, index) => entry.copy(buf, offsets[index]));
+  return buf;
+}
+
+function buildCncxRecord(labels) {
+  const parts = [];
+  const positions = [];
+  let cursor = 0;
+  for (const label of labels) {
+    const bytes = Buffer.from(label, 'utf8');
+    positions.push(cursor);
+    const entry = Buffer.concat([Buffer.from(vli(bytes.length)), bytes]);
+    parts.push(entry);
+    cursor += entry.length;
+  }
+  return { record: Buffer.concat(parts), positions };
+}
+
+function buildAzw3({ title, author = '', content, tocOffsets, tocLabels = null, coverPng = null }) {
+  const labels = tocLabels ?? tocOffsets.map((_, index) => `Chapter ${index + 1}`);
+  const contentBuf = Buffer.from(content, 'utf8');
+  const skelHeader = buildIndxHeaderRecord({
+    tagTable: [
+      [1, 1, 0x01, 0],
+      [0, 0, 0, 1],
+      [6, 2, 0x01, 0],
+      [0, 0, 0, 1],
+    ],
+    numControlBytes: 2,
+    numRecords: 1,
+  });
+  const skelData = buildIndxDataRecord([
+    { name: 'SKEL', controlBytes: [0x01, 0x01], values: [1, 0, 0] },
+  ]);
+  const fragHeader = buildIndxHeaderRecord({
+    tagTable: [
+      [2, 1, 0x01, 0],
+      [0, 0, 0, 1],
+      [4, 1, 0x01, 0],
+      [0, 0, 0, 1],
+      [6, 2, 0x01, 0],
+      [0, 0, 0, 1],
+    ],
+    numControlBytes: 3,
+    numRecords: 1,
+  });
+  const fragData = buildIndxDataRecord([
+    {
+      name: '0',
+      controlBytes: [0x01, 0x01, 0x01],
+      values: [0, 0, 0, contentBuf.length],
+    },
+  ]);
+  const { record: cncxRecord, positions } = buildCncxRecord(labels);
+  const ncxHeader = buildIndxHeaderRecord({
+    tagTable: [
+      [3, 1, 0x01, 0],
+      [0, 0, 0, 1],
+      [4, 1, 0x01, 0],
+      [0, 0, 0, 1],
+      [6, 2, 0x01, 0],
+      [0, 0, 0, 1],
+    ],
+    numControlBytes: 3,
+    numRecords: 1,
+    numCncx: 1,
+  });
+  const ncxData = buildIndxDataRecord(
+    tocOffsets.map((offset, index) => ({
+      name: labels[index],
+      controlBytes: [0x01, 0x01, 0x01],
+      values: [positions[index], 0, 0, offset],
+    })),
+  );
+  const exthRecords = [
+    { type: 503, data: title },
+    { type: 524, data: 'en' },
+  ];
+  if (author) exthRecords.push({ type: 100, data: author });
+  if (coverPng) {
+    const zero = Buffer.alloc(4);
+    exthRecords.push({ type: 201, data: zero }, { type: 202, data: zero });
+  }
+  const resources = coverPng ? [coverPng] : [];
+  const resourceStart = 9;
+  const header = buildMobiRecord0({
+    title,
+    author,
+    version: 8,
+    headerLength: 264,
+    textLength: contentBuf.length,
+    numTextRecords: 1,
+    resourceStart,
+    indx: 6,
+    exthRecords,
+    kf8: { fdst: 0xffffffff, numFdst: 0, frag: 4, skel: 2, guide: 0xffffffff },
+  });
+  const records = [
+    header,
+    contentBuf,
+    skelHeader,
+    skelData,
+    fragHeader,
+    fragData,
+    ncxHeader,
+    ncxData,
+    cncxRecord,
+    ...resources,
+  ];
+  return buildPdb(records, title);
+}
+
+function makeSampleAzw3() {
+  const content = `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Lume AZW3 Sample</title></head><body>
+<h1 id="azw3-ch1">Chapter 1: AZW3 Start</h1>
+<p>LUME_AZW3_CH1_MARKER: this KF8 AZW3 file has two chapters in its TOC.</p>
+<p>Selectable AZW3 sentence for highlights.</p>
+<h2 id="azw3-ch2">Chapter 2: AZW3 End</h2>
+<p>LUME_AZW3_CH2_MARKER: Searchable AZW3 phrase lives in this chapter.</p>
+<p>The end of the AZW3 sample.</p>
+</body></html>`;
+  return buildAzw3({
+    title: 'Lume AZW3 Sample',
+    author: 'AZW3 Author',
+    coverPng: COVER_PNG,
+    content,
+    tocOffsets: [content.indexOf('<h1 id="azw3-ch1"'), content.indexOf('<h2 id="azw3-ch2"')],
+    tocLabels: ['Chapter 1: AZW3 Start', 'Chapter 2: AZW3 End'],
+  });
+}
+
+function makeScriptAzw3() {
+  const content = `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>KF8 Script Test</title></head><body>
+<h1 id="azw3-script">KF8 Script Test</h1>
+<p>LUME_SCRIPT_STATIC: if scripts were allowed, the paragraph below would be replaced.</p>
+<p id="script-target">JavaScript did not execute.</p>
+<script>${SCRIPT_PAYLOAD}</script>
+</body></html>`;
+  return buildAzw3({
+    title: 'Script Test AZW3',
+    author: 'Lume Fixtures',
+    content,
+    tocOffsets: [content.indexOf('<h1 id="azw3-script"')],
+    tocLabels: ['KF8 Script Test'],
+  });
+}
+
+function makeFb2({ title, author, id, body, coverPng = null, bodyTitle = true }) {
+  const [firstName, lastName] = author.split(' ');
+  const coverBlock = coverPng
+    ? `    <coverpage><image l:href="#cover.png"/></coverpage>\n`
+    : '';
+  const binaryBlock = coverPng
+    ? `<binary id="cover.png" content-type="image/png">${coverPng.toString('base64')}</binary>\n`
+    : '';
+  return Buffer.from(`<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+  <description>
+    <title-info>
+      <genre>prose</genre>
+      <author><first-name>${firstName}</first-name><last-name>${lastName ?? ''}</last-name></author>
+      <book-title>${title}</book-title>
+      <lang>en</lang>
+${coverBlock}    </title-info>
+    <document-info><id>${id}</id><version>1.0</version><date value="2026-01-01">2026-01-01</date></document-info>
+  </description>
+  <body>
+${bodyTitle ? `    <title><p>${title}</p></title>\n` : ''}${body}  </body>
+${binaryBlock}</FictionBook>
+`, 'utf8');
+}
+
+function makeSampleFb2() {
+  return makeFb2({
+    title: 'Lume FB2 Sample',
+    author: 'FB2 Author',
+    id: 'urn:uuid:9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d',
+    coverPng: COVER_PNG,
+    body: `    <section><title><p>Chapter 1: FB2 Start</p></title><p>LUME_FB2_CH1_MARKER: this FB2 file has two chapters, a cover and a TOC.</p><p>Selectable FB2 sentence for highlights.</p></section>
+    <section><title><p>Chapter 2: FB2 End</p></title><p>LUME_FB2_CH2_MARKER: Searchable FB2 phrase lives in this chapter.</p><p>The end of the FB2 sample.</p></section>
+`,
+  });
+}
+
+function makeScriptFb2() {
+  return makeFb2({
+    title: 'Script Test FB2',
+    author: 'Lume Fixtures',
+    id: 'urn:uuid:6c5d4e3f-2a1b-4c0d-9e8f-7a6b5c4d3e2f',
+    bodyTitle: false,
+    body: `    <section><title><p>FB2 Script Test</p></title><p>LUME_SCRIPT_STATIC: if scripts were allowed, the paragraph below would be replaced.</p><p id="script-target" onclick="window.top.__LUME_SCRIPT_RAN__ = 'onclick'">JavaScript did not execute.</p><script>${SCRIPT_PAYLOAD.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</script></section>
+`,
+  });
+}
+
+function makeSampleCbz() {
+  return createZip([
+    { name: '01-page.png', data: createPng(300, 450), store: true },
+    { name: '02-page.png', data: createPng(340, 450), store: true },
+    { name: '03-page.png', data: createPng(380, 450), store: true },
+  ]);
+}
+
+function makeScriptCbz() {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="450" onload="window.top.__LUME_SCRIPT_RAN__ = 'svg-onload'">
+<script>window.top.__LUME_SCRIPT_RAN__ = true; parent.__LUME_SCRIPT_RAN__ = true;</script>
+<rect width="300" height="450" fill="#1e293b"/>
+<text x="20" y="60" fill="#f8fafc">LUME_CBZ_SCRIPT_PAGE</text>
+</svg>
+`;
+  return createZip([
+    { name: '01-page.svg', data: svg },
+    { name: 'evil.html', data: '<script>window.top.__LUME_SCRIPT_RAN__ = true;</script>' },
+  ]);
+}
+
+function makeSampleTxt() {
+  const lines = [
+    'Lume TXT Sample',
+    '',
+    'LUME_TXT_MARKER: plain text stays plain.',
+    'Literal markup: <script>window.top.__LUME_SCRIPT_RAN__ = true</script>',
+    '# Not a heading',
+    '**not bold** and [not a link](https://example.invalid)',
+    'Searchable TXT phrase lives in this line.',
+    'Selectable TXT sentence for highlights.',
+  ];
+  for (let index = 1; index <= 40; index += 1) {
+    lines.push(`Line ${String(index).padStart(2, '0')}: plain text line about lanterns, gardens and quiet mornings.`);
+  }
+  lines.push('LUME_TXT_END_MARKER: the final plain text line.');
+  return Buffer.from(`${lines.join('\n')}\n`, 'utf8');
+}
+
+function makeScriptTxt() {
+  return Buffer.from(
+    [
+      'Script Test TXT',
+      'LUME_SCRIPT_STATIC: if scripts were allowed, the line below would change.',
+      '<script>window.top.__LUME_SCRIPT_RAN__ = true; parent.__LUME_SCRIPT_RAN__ = true; document.title = "PWNED";</script>',
+      '<img src=x onerror="window.top.__LUME_SCRIPT_RAN__ = \'onerror\'">',
+      '# Not a heading',
+      'JavaScript did not execute.',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+}
+
 // ---------- write fixtures ----------
 
 mkdirSync(fixturesDir, { recursive: true });
@@ -480,6 +980,23 @@ const outputs = [
   ],
   ['fixtures/sample-technical.md', Buffer.from(sampleTechnicalMarkdown, 'utf8')],
   ['fixtures/images/sample-diagram.png', createPng(320, 160)],
+  ['fixtures/sample.mobi', makeSampleMobi()],
+  ['fixtures/sample.azw3', makeSampleAzw3()],
+  ['fixtures/sample.fb2', makeSampleFb2()],
+  ['fixtures/sample.cbz', makeSampleCbz()],
+  ['fixtures/sample.txt', makeSampleTxt()],
+  ['fixtures/script-test.mobi', makeScriptMobi()],
+  ['fixtures/script-test.azw3', makeScriptAzw3()],
+  ['fixtures/script-test.fb2', makeScriptFb2()],
+  ['fixtures/script-test.cbz', makeScriptCbz()],
+  ['fixtures/script-test.txt', makeScriptTxt()],
+  ['fixtures/drm.mobi', buildDrmMobi({ version: 6, title: 'DRM MOBI' })],
+  ['fixtures/drm.azw3', buildDrmMobi({ version: 8, title: 'DRM AZW3' })],
+  ['fixtures/corrupt.mobi', Buffer.from('This is not a MOBI file. It is the corrupt fixture used by Lume error-handling tests.\n', 'utf8')],
+  ['fixtures/corrupt.azw3', Buffer.from('This is not an AZW3 file. It is the corrupt fixture used by Lume error-handling tests.\n', 'utf8')],
+  ['fixtures/corrupt.fb2', Buffer.from('This is not FB2 XML. \n', 'utf8')],
+  ['fixtures/corrupt.cbz', Buffer.from('This is not a CBZ zip archive. It is the corrupt fixture used by Lume error-handling tests.\n', 'utf8')],
+  ['fixtures/corrupt.txt', Buffer.from([0x54, 0x58, 0x54, 0x00, 0x42, 0x49, 0x4e, 0x41, 0x52, 0x59])],
 ];
 
 for (const [relativePath, data] of outputs) {
