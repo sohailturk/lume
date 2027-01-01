@@ -3,6 +3,12 @@ mod db;
 
 use tauri::Manager;
 
+// wry 0.58 passes these WebView2 defaults when no additional_browser_args are
+// configured. Setting additional_browser_args replaces that string, so merge
+// our flags with the defaults instead of clobbering them.
+const WRY_WEBVIEW2_DEFAULT_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+
 /// Reads a picked book file and returns its raw bytes to the frontend.
 /// The frontend turns the bytes into a `File` and parses it with foliate-js.
 /// For Markdown files, the containing directory is added to the asset protocol
@@ -41,10 +47,15 @@ fn e2e_open_file_by_path(path: String) -> Result<String, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Only used by `scripts/verify-stage6-installer.mjs` in CI. Never set in production builds.
+    let cdp_port = std::env::var("LUME_CDP_PORT")
+        .ok()
+        .and_then(|value| value.parse::<u16>().ok());
+
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
+        .setup(move |app| {
             let dir = db::data_dir(app.handle())
                 .map_err(|error| std::io::Error::other(format!("data dir: {error}")))?;
             std::fs::create_dir_all(&dir).map_err(|error| {
@@ -59,6 +70,22 @@ pub fn run() {
                 std::io::Error::other(format!("cannot create covers dir: {error}"))
             })?;
             let _ = app.asset_protocol_scope().allow_directory(&covers, true);
+
+            if let Some(port) = cdp_port {
+                let windows = app.config().app.windows.clone();
+                for window_config in &windows {
+                    let base_args = window_config
+                        .additional_browser_args
+                        .as_deref()
+                        .unwrap_or(WRY_WEBVIEW2_DEFAULT_ARGS);
+                    let browser_args = format!(
+                        "{base_args} --remote-debugging-port={port} --remote-allow-origins=*"
+                    );
+                    tauri::WebviewWindowBuilder::from_config(app.handle(), window_config)?
+                        .additional_browser_args(&browser_args)
+                        .build()?;
+                }
+            }
             Ok(())
         });
 
@@ -105,7 +132,16 @@ pub fn run() {
         commands::preferences::set_preference
     ]);
 
+    let mut context = tauri::generate_context!();
+    if cdp_port.is_some() {
+        // Suppress Tauri's implicit window creation so the CDP-enabled builder
+        // in setup is solely responsible for creating the configured windows.
+        for window in &mut context.config_mut().app.windows {
+            window.create = false;
+        }
+    }
+
     builder
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running Lume");
 }

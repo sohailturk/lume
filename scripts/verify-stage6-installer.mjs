@@ -34,23 +34,116 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function killLumeProcesses() {
   try {
-    execFileSync('taskkill', ['/im', 'Lume.exe', '/f'], { stdio: 'ignore' });
+    execFileSync('taskkill', ['/im', 'Lume.exe', '/t', '/f'], { stdio: 'ignore' });
   } catch {
     // none running
   }
   try {
-    execFileSync('taskkill', ['/im', 'lume.exe', '/f'], { stdio: 'ignore' });
+    execFileSync('taskkill', ['/im', 'lume.exe', '/t', '/f'], { stdio: 'ignore' });
   } catch {
     // none running
   }
 }
 
-function isRunning(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
+function createOutputCapture(stream) {
+  const lines = [];
+  let partial = '';
+  const maxLines = 200;
+  stream?.setEncoding('utf8');
+  stream?.on('data', (chunk) => {
+    const parts = `${partial}${chunk}`.split(/\r?\n/);
+    partial = parts.pop() ?? '';
+    for (const line of parts) {
+      lines.push(line);
+      if (lines.length > maxLines) lines.shift();
+    }
+    if (partial.length > 8192) {
+      lines.push(partial);
+      if (lines.length > maxLines) lines.shift();
+      partial = '';
+    }
+  });
+  return {
+    tail(count = 30) {
+      const all = partial ? [...lines, partial] : lines;
+      return all.slice(-count).join('\n') || '(no output)';
+    },
+  };
+}
+
+function formatProcessDiagnostics({ child, stdout, stderr, getSpawnError, exePath }) {
+  const spawnError = getSpawnError?.();
+  const exitCode = child?.exitCode;
+  const signal = child?.signalCode;
+  const exitDescription =
+    exitCode !== null && exitCode !== undefined
+      ? String(exitCode)
+      : signal
+        ? `terminated by ${signal}`
+        : 'still running';
+  return [
+    `exe: ${exePath ?? '(unknown)'}`,
+    `exit code: ${exitDescription}`,
+    spawnError ? `spawn error: ${spawnError}` : null,
+    `stdout (last 30 lines):\n${stdout ? stdout.tail(30) : '(not captured)'}`,
+    `stderr (last 30 lines):\n${stderr ? stderr.tail(30) : '(not captured)'}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function describeError(error) {
+  if (!(error instanceof Error)) return String(error);
+  const cause = error.cause;
+  const code =
+    cause && typeof cause === 'object' && 'code' in cause && cause.code
+      ? ` (${cause.code})`
+      : '';
+  return `${error.name}: ${error.message}${code}`;
+}
+
+function waitForChildExit(child, timeoutMs) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) {
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    let timer;
+    const finish = (exited) => {
+      clearTimeout(timer);
+      child.off('exit', onExit);
+      resolve(exited);
+    };
+    const onExit = () => finish(true);
+    child.once('exit', onExit);
+    timer = setTimeout(() => finish(false), timeoutMs);
+  });
+}
+
+async function killProcessTree(child) {
+  if (!child?.pid) return;
+  if (child.exitCode === null && child.signalCode === null) {
+    if (process.platform === 'win32') {
+      try {
+        spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+      } catch {
+        // already exited
+      }
+    } else {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // already exited
+      }
+    }
+  }
+  const exited = await waitForChildExit(child, 5000);
+  if (!exited) {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // ignore
+    }
+    await waitForChildExit(child, 2000);
   }
 }
 
@@ -79,25 +172,49 @@ function findInstalledExe() {
   return found;
 }
 
-async function waitForPage(timeoutMs) {
+async function waitForPage(timeoutMs, processState) {
   const deadline = Date.now() + timeoutMs;
   let lastError = 'not started';
   while (Date.now() < deadline) {
+    const spawnError = processState.getSpawnError();
+    if (spawnError) {
+      throw new Error(
+        `Failed to start ${processState.exePath} (${spawnError})\n${formatProcessDiagnostics(processState)}`,
+      );
+    }
+    if (processState.child.exitCode !== null || processState.child.signalCode !== null) {
+      throw new Error(
+        `Process exited before CDP came up\n${formatProcessDiagnostics(processState)}`,
+      );
+    }
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`, {
+      const versionResponse = await fetch(`http://127.0.0.1:${port}/json/version`, {
         signal: AbortSignal.timeout(1500),
       });
-      if (response.ok) {
-        const targets = await response.json();
-        const page = targets.find((target) => target.type === 'page' && target.webSocketDebuggerUrl);
-        if (page) return page;
+      if (!versionResponse.ok) {
+        throw new Error(`/json/version returned HTTP ${versionResponse.status}`);
       }
+      await versionResponse.text();
+      const listResponse = await fetch(`http://127.0.0.1:${port}/json/list`, {
+        signal: AbortSignal.timeout(1500),
+      });
+      if (!listResponse.ok) {
+        throw new Error(`/json/list returned HTTP ${listResponse.status}`);
+      }
+      const targets = await listResponse.json();
+      const page = Array.isArray(targets)
+        ? targets.find((target) => target.type === 'page' && target.webSocketDebuggerUrl)
+        : null;
+      if (page) return page;
+      lastError = `no page target yet (${Array.isArray(targets) ? targets.length : 0} targets)`;
     } catch (error) {
-      lastError = String(error);
+      lastError = describeError(error);
     }
     await sleep(250);
   }
-  throw new Error(`No CDP page target on port ${port} within ${timeoutMs} ms (${lastError})`);
+  throw new Error(
+    `No CDP page target on 127.0.0.1:${port} within ${timeoutMs} ms (${lastError})\n${formatProcessDiagnostics(processState)}`,
+  );
 }
 
 function connectCdp(url) {
@@ -274,47 +391,65 @@ async function launch(exePath) {
       ...process.env,
       LUME_DATA_DIR: dataDir,
       WEBVIEW2_USER_DATA_FOLDER: profileDir,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+      LUME_CDP_PORT: String(port),
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-allow-origins=*`,
     },
-    stdio: 'ignore',
+    stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: false,
   });
-  const target = await waitForPage(60000);
-  const cdp = await connectCdp(target.webSocketDebuggerUrl);
-  await waitForValue(
-    cdp,
-    'installed library shell',
-    `document.readyState === 'complete' && !!window.__TAURI_INTERNALS__ && !!document.querySelector('[data-testid="library-view"]') && document.querySelector('main')?.dataset.preferencesHydrated === 'true'`,
-    (value) => value === true,
-    30000,
-  );
-  const releaseBridge = await evaluate(cdp, `typeof window.__LUME_E2E__`);
-  assert(releaseBridge === 'undefined', `Release build unexpectedly exposes __LUME_E2E__ (${releaseBridge})`);
-  await evaluate(cdp, HELPERS);
-  return { child, cdp };
+  const stdout = createOutputCapture(child.stdout);
+  const stderr = createOutputCapture(child.stderr);
+  let spawnError = null;
+  child.on('error', (error) => {
+    spawnError = error;
+  });
+  const processState = {
+    child,
+    stdout,
+    stderr,
+    exePath,
+    getSpawnError: () => spawnError,
+  };
+  let cdp;
+  try {
+    const target = await waitForPage(60000, processState);
+    cdp = await connectCdp(target.webSocketDebuggerUrl);
+    await waitForValue(
+      cdp,
+      'installed library shell',
+      `document.readyState === 'complete' && !!window.__TAURI_INTERNALS__ && !!document.querySelector('[data-testid="library-view"]') && document.querySelector('main')?.dataset.preferencesHydrated === 'true'`,
+      (value) => value === true,
+      30000,
+    );
+    const releaseBridge = await evaluate(cdp, `typeof window.__LUME_E2E__`);
+    assert(releaseBridge === 'undefined', `Release build unexpectedly exposes __LUME_E2E__ (${releaseBridge})`);
+    await evaluate(cdp, HELPERS);
+    return { child, cdp };
+  } catch (error) {
+    try {
+      cdp?.close();
+    } catch {
+      // ignore
+    }
+    await killProcessTree(child);
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('stdout (last 30 lines):')) throw error;
+    const wrapped = new Error(
+      `${message}\n${formatProcessDiagnostics(processState)}`,
+      error instanceof Error ? { cause: error } : undefined,
+    );
+    throw wrapped;
+  }
 }
 
 async function stop({ child, cdp }) {
   try {
-    cdp.close();
+    cdp?.close();
   } catch {
     // ignore
   }
-  try {
-    spawnSync('taskkill', ['/pid', String(child.pid)], { stdio: 'ignore' });
-  } catch {
-    // ignore
-  }
-  const deadline = Date.now() + 5000;
-  while (Date.now() < deadline && isRunning(child.pid)) await sleep(200);
-  if (isRunning(child.pid)) {
-    try {
-      execFileSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' });
-    } catch {
-      // ignore
-    }
-  }
-  await sleep(800);
+  await killProcessTree(child);
+  await sleep(400);
 }
 
 async function openCard(cdp, format) {
