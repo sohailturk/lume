@@ -232,6 +232,11 @@ const dataID = 'data-foliate-id'
 export const makeFB2 = async blob => {
     const book = {}
     const doc = await parseXML(blob)
+    // LUME PATCH: reject malformed XML or non-FictionBook documents so Lume
+    // can show a clear error toast instead of opening an empty book.
+    if (doc.querySelector('parsererror')
+        || doc.documentElement?.localName !== 'FictionBook')
+        throw new Error('Malformed FB2 XML')
     const converter = new FB2Converter(doc)
 
     const $ = x => doc.querySelector(x)

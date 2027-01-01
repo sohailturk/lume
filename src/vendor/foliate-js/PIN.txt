@@ -11,7 +11,6 @@ license:  MIT (see LICENSE in this directory)
 Files copied unmodified from the pinned commit:
   epub.js, epubcfi.js, fixed-layout.js, overlayer.js, paginator.js,
   progress.js, search.js, text-walker.js, tts.js, LICENSE
-  fb2.js, comic-book.js
   vendor/zip.js (upstream's vendored zip.js; used by the zip loader)
   vendor/fflate.js (upstream's prebuilt fflate bundle exposing only
     unzlibSync, used by the MOBI/KF8 loader). Copied as-is from the pinned
@@ -31,6 +30,15 @@ Files copied with a local modification:
     Error('DRM-protected books are not supported') when the PalmDOC
     encryption field is non-zero. Lume never attempts DRM removal or
     decryption. No other line of mobi.js differs from the pinned commit.
+  fb2.js
+    LUME PATCH: `makeFB2()` throws Error('Malformed FB2 XML') when the
+    parsed document has a parsererror or its root is not `<FictionBook>`.
+    No other line of fb2.js differs from the pinned commit.
+  comic-book.js
+    LUME PATCH: `load()` tags each image blob with the MIME type inferred
+    from its file extension so WebView2 can render untyped image blobs
+    (notably SVG pages). No other line of comic-book.js differs from the
+    pinned commit.
 
 Not vendored (unused by Lume):
   pdf.js, vendor/pdfjs/ (12.7 MB), dict.js, opds.js, uri-template.js,

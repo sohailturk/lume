@@ -103,6 +103,35 @@ export function coverExtensionFor(mediaType: string | undefined): string {
   return COVER_EXTENSIONS[normalized] ?? 'jpg';
 }
 
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/**
+ * Detects an image media type from its magic bytes. Some foliate-js adapters
+ * (MOBI and CBZ) return cover Blobs without a MIME type, so the saved cover
+ * extension must come from the bytes rather than the Blob type.
+ */
+export function sniffImageMediaType(bytes: Uint8Array): string | undefined {
+  if (bytes.length >= 8 && PNG_SIGNATURE.every((byte, index) => bytes[index] === byte)) {
+    return 'image/png';
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (bytes.length >= 6) {
+    const magic = String.fromCharCode(...bytes.subarray(0, 6));
+    if (magic === 'GIF87a' || magic === 'GIF89a') return 'image/gif';
+  }
+  if (bytes.length >= 12) {
+    const riff = String.fromCharCode(...bytes.subarray(0, 4));
+    const webp = String.fromCharCode(...bytes.subarray(8, 12));
+    if (riff === 'RIFF' && webp === 'WEBP') return 'image/webp';
+  }
+  if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) return 'image/bmp';
+  const head = new TextDecoder().decode(bytes.subarray(0, Math.min(bytes.length, 256))).trimStart();
+  if (/^(?:<\?xml[^>]*>\s*)?<svg[\s>]/i.test(head)) return 'image/svg+xml';
+  return undefined;
+}
+
 export function coverFileName(bookId: string, mediaType: string | undefined): string {
   const safeId = bookId.replace(/[^A-Za-z0-9_-]/g, '');
   return `cover-${safeId}.${coverExtensionFor(mediaType)}`;

@@ -5,6 +5,7 @@ import {
   generateUuidV4,
   resolveBookAuthor,
   resolveBookTitle,
+  sniffImageMediaType,
   supportsCover,
   type LibraryBook,
 } from './library';
@@ -60,7 +61,9 @@ export async function registerBookInLibrary(args: RegisterBookArgs): Promise<Lib
       const cover = await args.epubBook.getCover();
       if (cover && cover.size > 0) {
         const bytes = new Uint8Array(await cover.arrayBuffer());
-        const fileName = coverFileName(id, cover.type);
+        // MOBI/CBZ adapters return untyped cover Blobs; sniff the bytes so the
+        // saved file extension matches the actual image format.
+        const fileName = coverFileName(id, sniffImageMediaType(bytes) ?? cover.type);
         coverPath = await invoke<string>('save_cover', {
           fileName,
           data: Array.from(bytes),

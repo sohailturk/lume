@@ -1,9 +1,20 @@
+// LUME PATCH: tag image entries with their MIME type so the WebView can
+// render formats it cannot sniff from an untyped blob (notably SVG pages).
+const imageMimeType = name => {
+    const ext = name.toLowerCase().split('.').pop()
+    return {
+        jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png',
+        gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp',
+        svg: 'image/svg+xml', jxl: 'image/jxl', avif: 'image/avif',
+    }[ext] ?? ''
+}
+
 export const makeComicBook = ({ entries, loadBlob, getSize }, file) => {
     const cache = new Map()
     const urls = new Map()
     const load = async name => {
         if (cache.has(name)) return cache.get(name)
-        const src = URL.createObjectURL(await loadBlob(name))
+        const src = URL.createObjectURL(await loadBlob(name, imageMimeType(name)))
         const page = URL.createObjectURL(
             new Blob([`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin: 0"><img src="${src}"></body></html>`], { type: 'text/html' }))
         urls.set(name, [src, page])
