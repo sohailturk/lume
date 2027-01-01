@@ -1,0 +1,15 @@
+* text=auto eol=lf
+
+# Binary assets (prevent line-ending conversion)
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.icns binary
+*.woff2 binary
+*.epub binary
+*.mobi binary
+*.azw3 binary
+*.cbz binary

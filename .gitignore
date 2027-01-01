@@ -12,6 +12,8 @@ src-tauri/gen/schemas/
 # Markdown documentation and notes
 *.md
 !/README.md
+!/fixtures/sample-technical.md
+!/docs/foliate-js-notes.md
 
 # Agent instructions and local AI tooling
 AGENTS.md
